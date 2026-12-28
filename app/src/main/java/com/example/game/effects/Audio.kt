@@ -24,6 +24,9 @@ class Audio {
     @Volatile private var impactGain = 0f
     @Volatile private var beepTimer = 0f
     @Volatile private var beepFreq = 440f
+    @Volatile private var backfireTimer = 0f
+    @Volatile private var backfireGain = 0f
+    @Volatile private var backfireUpshift = false
 
     private var thread: Thread? = null
     private var track: AudioTrack? = null
@@ -83,6 +86,16 @@ class Audio {
                         s += (sin(impactTimer * 280.0) * 0.45 + rn * 0.35).toFloat() * (impactTimer / 0.22f).coerceIn(0f, 1f) * impactGain
                         impactTimer -= dt
                     }
+                    if (backfireTimer > 0f) {
+                        val env = if (backfireUpshift) {
+                            (backfireTimer / 0.065f).coerceIn(0f, 1f)
+                        } else {
+                            (backfireTimer / 0.135f).coerceIn(0f, 1f)
+                        }
+                        val thump = if (backfireUpshift) sin(backfireTimer * 620.0) * 0.35 else sin(backfireTimer * 360.0) * 0.52
+                        s += (thump + hp * 0.58).toFloat() * env * env * backfireGain
+                        backfireTimer -= dt
+                    }
                     if (beepTimer > 0f) {
                         pb += twoPi * beepFreq * dt
                         s += (sin(pb) * 0.22 * (beepTimer * 6f).coerceAtMost(1f)).toFloat()
@@ -101,6 +114,11 @@ class Audio {
     }
 
     fun playImpact(intensity: Float) { impactGain = intensity.coerceIn(0.15f, 1f); impactTimer = 0.22f }
+    fun playBackfire(intensity: Float, isUpshift: Boolean) {
+        backfireUpshift = isUpshift
+        backfireGain = (if (isUpshift) 0.18f else 0.32f) * intensity.coerceIn(0.4f, 1.3f)
+        backfireTimer = if (isUpshift) 0.065f else 0.135f
+    }
     fun playLightBeep() { beepFreq = 440f; beepTimer = 0.15f }
     fun playGoBeep() { beepFreq = 880f; beepTimer = 0.32f }
 

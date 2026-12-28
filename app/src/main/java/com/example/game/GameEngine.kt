@@ -77,8 +77,8 @@ class GameEngine(
         private set
     var cinematicFovPunch = 0f
         private set
-    private var camDistSmoothed = 10.8f
-    private var camHeightSmoothed = 3.95f
+    private var camDistSmoothed = 8.8f
+    private var camHeightSmoothed = 2.55f
     private var finishSlowMoTimer = 0f
     var camTrackIndex = 0
         private set
@@ -272,8 +272,8 @@ class GameEngine(
         impactFlash = 0f
         cinematicFovPunch = 0f
         finishSlowMoTimer = 0f
-        camDistSmoothed = 10.8f
-        camHeightSmoothed = 3.95f
+        camDistSmoothed = 8.8f
+        camHeightSmoothed = 2.55f
         replay.clear()
         replayTimeSec = 0f
         orbitAngle = 0f
@@ -579,8 +579,9 @@ class GameEngine(
             lastGear = playerCar.gear
         }
 
-        // Particles & accumulating skid marks
+        // Particles, exhaust shift backfires & accumulating skid marks
         val pStartNs = System.nanoTime()
+        updateExhaustEffects(dt)
         particleAccum += dt
         if (particleAccum >= 0.03f) {
             emitParticles()
@@ -896,17 +897,78 @@ class GameEngine(
                 hasPrevSkid = false
             }
 
+            val ex = c.x - sinH * 2.56f
+            val ez = c.z - cosH * 2.56f
             if (c.boosting) {
-                particles.emit(ParticleKind.FLAME, rx - sinH * 0.35f, c.y + 0.28f, rz - cosH * 0.35f, -c.vx * 0.18f, 0.15f, -c.vz * 0.18f, 0.44f, 0.20f)
+                particles.emit(ParticleKind.FLAME, ex, c.y + 0.31f, ez, -c.vx * 0.18f - sinH * 4.5f, 0.15f, -c.vz * 0.18f - cosH * 4.5f, 0.38f, 0.18f)
                 if (quality.drawHeatHaze) {
-                    particles.emit(ParticleKind.SPARK, rx - sinH * 0.4f, c.y + 0.22f, rz - cosH * 0.4f, -c.vx * 0.35f, 0.8f, -c.vz * 0.35f, 0.13f, 0.24f)
+                    particles.emit(ParticleKind.SPARK, ex, c.y + 0.28f, ez, -c.vx * 0.32f - sinH * 5.0f, 0.8f, -c.vz * 0.32f - cosH * 5.0f, 0.12f, 0.22f)
                 }
             }
 
             // Subtle exhaust heat shimmer when running fast on High/Ultra
             if (quality.drawHeatHaze && c.isPlayer && c.speed > 42f && !c.boosting && weather.wetness < 0.3f) {
-                particles.emit(ParticleKind.HEAT, rx - sinH * 0.35f, c.y + 0.38f, rz - cosH * 0.35f, -c.vx * 0.05f, 0.7f, -c.vz * 0.05f, 0.36f, 0.26f)
+                particles.emit(ParticleKind.HEAT, ex, c.y + 0.36f, ez, -c.vx * 0.05f, 0.7f, -c.vz * 0.05f, 0.34f, 0.25f)
             }
+        }
+    }
+
+    /**
+     * Triggers procedural exhaust flame bursts, ember sparks, tailpipe glow flashes, and
+     * audio crackles on hard downshifts, high-RPM upshifts, and rev-limiter hits (visual/audio only).
+     */
+    private fun updateExhaustEffects(dt: Float) {
+        val tierScale = when (quality) {
+            GraphicsQuality.LOW -> 0
+            GraphicsQuality.MEDIUM -> 1
+            GraphicsQuality.HIGH, GraphicsQuality.ULTRA -> 2
+        }
+        val racingActive = phase == RacePhase.GO || phase == RacePhase.RACING || demoMode
+        for (i in cars.indices) {
+            val c = cars[i]
+            if (c.exhaustFlash > 0f) {
+                c.exhaustFlash = (c.exhaustFlash - dt * 8.2f).coerceAtLeast(0f)
+            }
+            if (c.revPopCooldownSec > 0f) {
+                c.revPopCooldownSec = (c.revPopCooldownSec - dt).coerceAtLeast(0f)
+            }
+            if (racingActive && c.pitState != PitState.BOXED) {
+                val sinH = sin(c.heading)
+                val cosH = cos(c.heading)
+                val ex = c.x - sinH * 2.56f
+                val ez = c.z - cosH * 2.56f
+                val gearDelta = c.gear - c.prevGearVisual
+
+                if (gearDelta < 0 && c.speed > 18f && (c.isBraking || c.prevRpmFracVisual > 0.38f || gearDelta <= -2)) {
+                    // Hard downshift backfire (fiery amber-orange pop + ember sparks + light smoke puff)
+                    val brkBoost = if (c.isBraking) 0.28f else 0f
+                    val multiBoost = if (gearDelta <= -2) 0.22f else 0f
+                    val intensity = (0.58f + (c.speed / 85f) * 0.42f + brkBoost + multiBoost).coerceIn(0.65f, 1.30f)
+                    c.exhaustFlash = intensity.coerceIn(0.65f, 1.0f)
+                    c.exhaustIsBlue = false
+                    particles.emitBackfire(ex, c.y + 0.31f, ez, c.vx, c.vz, -sinH, -cosH, intensity, isDownshift = true, tierScale = tierScale)
+                    if (c.isPlayer && audio.active) {
+                        audio.playBackfire(intensity, isUpshift = false)
+                    }
+                } else if (gearDelta > 0 && c.speed > 12f && (c.prevRpmFracVisual >= 0.72f || c.boosting)) {
+                    // High-RPM upshift ignition-cut flame (crisp electric blue-white pop)
+                    val intensity = (0.68f + (c.prevRpmFracVisual - 0.72f) * 1.15f + (if (c.boosting) 0.22f else 0f)).coerceIn(0.70f, 1.18f)
+                    c.exhaustFlash = intensity.coerceIn(0.68f, 1.0f)
+                    c.exhaustIsBlue = true
+                    particles.emitBackfire(ex, c.y + 0.31f, ez, c.vx, c.vz, -sinH, -cosH, intensity, isDownshift = false, tierScale = tierScale)
+                    if (c.isPlayer && audio.active) {
+                        audio.playBackfire(intensity, isUpshift = true)
+                    }
+                } else if (tierScale >= 2 && c.rpmFraction >= 0.96f && c.throttleSmoothed > 0.72f && c.speed > 22f && c.revPopCooldownSec <= 0f) {
+                    // Occasional rev-limiter micro-crackle on High/Ultra
+                    c.exhaustFlash = 0.58f
+                    c.exhaustIsBlue = true
+                    c.revPopCooldownSec = 0.14f
+                    particles.emitBackfire(ex, c.y + 0.31f, ez, c.vx, c.vz, -sinH, -cosH, 0.58f, isDownshift = false, tierScale = 1)
+                }
+            }
+            c.prevGearVisual = c.gear
+            c.prevRpmFracVisual = c.rpmFraction
         }
     }
 
@@ -993,14 +1055,14 @@ class GameEngine(
         val boostPull = if (playerCar.boosting && (cameraMode == CameraMode.CHASE || cameraMode == CameraMode.HIGH_CHASE)) 0.85f else 0f
         val boostDrop = if (playerCar.boosting && (cameraMode == CameraMode.CHASE || cameraMode == CameraMode.HIGH_CHASE)) 0.30f else 0f
         val targetDist = when (cameraMode) {
-            CameraMode.CHASE -> 10.8f + (playerCar.speed / 95f) * 1.45f + boostPull
-            CameraMode.HIGH_CHASE -> 14.2f + (playerCar.speed / 95f) * 1.8f + boostPull
+            CameraMode.CHASE -> 8.8f + (playerCar.speed / 95f) * 1.45f + boostPull
+            CameraMode.HIGH_CHASE -> 13.6f + (playerCar.speed / 95f) * 1.8f + boostPull
             CameraMode.TV_POD -> 1.85f
             CameraMode.COCKPIT -> -0.35f
         }
         val targetHeight = when (cameraMode) {
-            CameraMode.CHASE -> 3.95f - boostDrop
-            CameraMode.HIGH_CHASE -> 6.85f - boostDrop * 0.6f
+            CameraMode.CHASE -> 2.55f - boostDrop
+            CameraMode.HIGH_CHASE -> 6.40f - boostDrop * 0.6f
             CameraMode.TV_POD -> 1.98f
             CameraMode.COCKPIT -> 1.28f
         }

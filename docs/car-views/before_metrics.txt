@@ -1,0 +1,17 @@
+phase=before
+length=5.050
+width=2.160
+height=1.003
+wheelbase=3.340
+frontDia=0.680
+frontW=0.360
+rearDia=0.720
+rearW=0.440
+roadWidth=14.00
+widthPct=15.4
+heroFaces=403
+heroTris=806
+midFaces=197
+midTris=394
+farFaces=24
+farTris=48

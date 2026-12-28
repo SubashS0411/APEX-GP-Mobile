@@ -104,10 +104,16 @@ fun GarageShowroomScreen(
     var wheelSpinOn by remember { mutableStateOf(false) }
     var steerDemoOn by remember { mutableStateOf(false) }
     var rainLightOn by remember { mutableStateOf(false) }
+    var wireframeOn by remember { mutableStateOf(false) }
+    var showTriReadout by remember { mutableStateOf(true) }
+    var activePreset by remember { mutableStateOf("ORBIT") }
 
-    var orbitYaw by remember { mutableFloatStateOf(2.42f) } // Classic rear/front 3/4 hero angle
-    var orbitPitch by remember { mutableFloatStateOf(0.24f) }
+    var orbitYaw by remember { mutableFloatStateOf(0.64f) } // Hero front 3/4 angle
+    var orbitPitch by remember { mutableFloatStateOf(0.22f) }
     var zoomDist by remember { mutableFloatStateOf(5.8f) }
+    var targetYaw by remember { mutableFloatStateOf(0.64f) }
+    var targetPitch by remember { mutableFloatStateOf(0.22f) }
+    var targetZoom by remember { mutableFloatStateOf(5.8f) }
 
     var frameNanos by remember { mutableLongStateOf(0L) }
     var drsAnim by remember { mutableFloatStateOf(0f) }
@@ -143,7 +149,16 @@ fun GarageShowroomScreen(
                 lastNs = ns
                 frameNanos = ns
                 if (autoSpin) {
-                    orbitYaw = (orbitYaw + dt * 0.42f) % (2f * PI.toFloat())
+                    orbitYaw = (orbitYaw + dt * 0.36f) % (2f * PI.toFloat())
+                    targetYaw = orbitYaw
+                } else if (activePreset != "ORBIT") {
+                    val blend = (dt * 7.5f).coerceAtMost(1f)
+                    var dYaw = (targetYaw - orbitYaw) % (2f * PI.toFloat())
+                    if (dYaw > PI) dYaw -= 2f * PI.toFloat()
+                    if (dYaw < -PI) dYaw += 2f * PI.toFloat()
+                    orbitYaw += dYaw * blend
+                    orbitPitch += (targetPitch - orbitPitch) * blend
+                    zoomDist += (targetZoom - zoomDist) * blend
                 }
                 val drsTgt = if (drsOpenTarget) 1f else 0f
                 drsAnim += (drsTgt - drsAnim) * (dt * 7f).coerceAtMost(1f)
@@ -168,8 +183,12 @@ fun GarageShowroomScreen(
                 detectDragGestures { change, drag ->
                     change.consume()
                     autoSpin = false
+                    activePreset = "ORBIT"
                     orbitYaw -= drag.x * 0.009f
-                    orbitPitch = (orbitPitch + drag.y * 0.0055f).coerceIn(0.08f, 0.85f)
+                    orbitPitch = (orbitPitch + drag.y * 0.0055f).coerceIn(0.06f, 0.85f)
+                    targetYaw = orbitYaw
+                    targetPitch = orbitPitch
+                    targetZoom = zoomDist
                 }
             }
             .safeDrawingPadding()
@@ -258,7 +277,9 @@ fun GarageShowroomScreen(
                 isBraking = brakeOn,
                 rainBlink = rainLightOn,
                 timeSec = timeSec,
-                statsOut = statsOut
+                statsOut = statsOut,
+                useShowroomMesh = true,
+                wireframe = wireframeOn
             )
             // Keep Kotlin happy regarding unused rig reference while guaranteeing exposure ready
             if (rig.exposure < -99f) return@Canvas
@@ -311,18 +332,28 @@ fun GarageShowroomScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(PanelGlass)
-                    .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("DRW $drawOps", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp))
-                Text("TRI $triCount", style = MaterialTheme.typography.labelSmall.copy(color = SignalGreen, fontWeight = FontWeight.Bold, fontSize = 9.sp))
-                Text(quality.label, style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 9.sp))
+            if (showTriReadout) {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelGlass)
+                        .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("DRW $drawOps", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp, fontFeatureSettings = "tnum"))
+                        Text("TRI $triCount", style = MaterialTheme.typography.labelSmall.copy(color = SignalGreen, fontWeight = FontWeight.Bold, fontSize = 9.sp, fontFeatureSettings = "tnum"))
+                        Text(quality.label, style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 9.sp))
+                    }
+                    Text(
+                        "5.60×2.00×0.95m · WB 3.50m · LOD0 SR",
+                        style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp, fontFeatureSettings = "tnum")
+                    )
+                }
             }
         }
 
@@ -332,12 +363,25 @@ fun GarageShowroomScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Row 1: 4 fictional team livery selector chips
+            // Row 1: Camera Presets (Chase / Close-Up / Side) + 4 fictional team livery selector chips
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                ToggleChip("CHASE", activePreset == "CHASE", AccentCyan, "showroom_preset_chase") {
+                    autoSpin = false; activePreset = "CHASE"
+                    targetYaw = PI.toFloat(); targetPitch = 0.24f; targetZoom = 8.4f
+                }
+                ToggleChip("CLOSE-UP", activePreset == "CLOSEUP", AccentCyan, "showroom_preset_closeup") {
+                    autoSpin = false; activePreset = "CLOSEUP"
+                    targetYaw = 0.64f; targetPitch = 0.22f; targetZoom = 4.9f
+                }
+                ToggleChip("SIDE", activePreset == "SIDE", AccentCyan, "showroom_preset_side") {
+                    autoSpin = false; activePreset = "SIDE"
+                    targetYaw = (PI * 0.5).toFloat(); targetPitch = 0.08f; targetZoom = 8.2f
+                }
+                Spacer(Modifier.width(4.dp))
                 liveries.forEachIndexed { idx, meta ->
                     val active = idx == selectedTeamIdx
                     Row(
@@ -364,7 +408,7 @@ fun GarageShowroomScreen(
                 }
             }
 
-            // Row 2: Dynamics toggles + Zoom/Spin + Tier cycle
+            // Row 2: Inspection toggles (Wireframe / Tri Count) + Dynamics + Zoom/Spin + Tier cycle
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
@@ -375,15 +419,28 @@ fun GarageShowroomScreen(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconBtnBox("showroom_zoom_in", { zoomDist = (zoomDist - 0.8f).coerceIn(3.6f, 9.5f) }) {
+                IconBtnBox("showroom_zoom_in", {
+                    activePreset = "ORBIT"
+                    zoomDist = (zoomDist - 0.8f).coerceIn(3.6f, 9.5f)
+                    targetZoom = zoomDist
+                }) {
                     Icon(Icons.Filled.Add, contentDescription = "Zoom in", tint = TextPrimary, modifier = Modifier.size(18.dp))
                 }
-                IconBtnBox("showroom_zoom_out", { zoomDist = (zoomDist + 0.8f).coerceIn(3.6f, 9.5f) }) {
+                IconBtnBox("showroom_zoom_out", {
+                    activePreset = "ORBIT"
+                    zoomDist = (zoomDist + 0.8f).coerceIn(3.6f, 9.5f)
+                    targetZoom = zoomDist
+                }) {
                     Icon(Icons.Filled.Remove, contentDescription = "Zoom out", tint = TextPrimary, modifier = Modifier.size(18.dp))
                 }
-                IconBtnBox("showroom_spin_btn", { autoSpin = !autoSpin }, active = autoSpin) {
+                IconBtnBox("showroom_spin_btn", {
+                    autoSpin = !autoSpin
+                    if (autoSpin) activePreset = "ORBIT"
+                }, active = autoSpin) {
                     Icon(Icons.Filled.Autorenew, contentDescription = "Toggle turntable spin", tint = if (autoSpin) AccentCyan else TextSecondary, modifier = Modifier.size(18.dp))
                 }
+                ToggleChip("WIRE", wireframeOn, AccentCyan, "showroom_wireframe_btn") { wireframeOn = !wireframeOn }
+                ToggleChip("TRI", showTriReadout, SignalGreen, "showroom_tri_toggle_btn") { showTriReadout = !showTriReadout }
                 ToggleChip("DRS", drsOpenTarget, AccentCyan, "showroom_drs_btn") { drsOpenTarget = !drsOpenTarget }
                 ToggleChip("BRAKE", brakeOn, RacingRed, "showroom_brake_btn") { brakeOn = !brakeOn }
                 ToggleChip("SPIN", wheelSpinOn, SignalGreen, "showroom_wheel_spin_btn") { wheelSpinOn = !wheelSpinOn }

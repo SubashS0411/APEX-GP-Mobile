@@ -62,21 +62,36 @@ object CarRenderer {
     }
     private val carbonAndroidPath = android.graphics.Path()
 
-    // Pre-allocated projection buffer (max faces across LOD0 + 4 wheels)
-    private const val MAX_DRAW_FACES = 520
-    private val px0 = FloatArray(MAX_DRAW_FACES)
-    private val py0 = FloatArray(MAX_DRAW_FACES)
-    private val px1 = FloatArray(MAX_DRAW_FACES)
-    private val py1 = FloatArray(MAX_DRAW_FACES)
-    private val px2 = FloatArray(MAX_DRAW_FACES)
-    private val py2 = FloatArray(MAX_DRAW_FACES)
-    private val px3 = FloatArray(MAX_DRAW_FACES)
-    private val py3 = FloatArray(MAX_DRAW_FACES)
-    private val fDepth = FloatArray(MAX_DRAW_FACES)
-    private val fColor = LongArray(MAX_DRAW_FACES)
-    private val fMat = IntArray(MAX_DRAW_FACES) // PartMat ordinal
-    private val fSide = IntArray(MAX_DRAW_FACES)
-    private val sortIdx = IntArray(MAX_DRAW_FACES)
+    // Zero-allocation projection buffers: lean buffer for racing, lazy expanded buffer for 15k–20k Showroom mesh
+    private class RenderBuf(cap: Int) {
+        val px0 = FloatArray(cap)
+        val py0 = FloatArray(cap)
+        val px1 = FloatArray(cap)
+        val py1 = FloatArray(cap)
+        val px2 = FloatArray(cap)
+        val py2 = FloatArray(cap)
+        val px3 = FloatArray(cap)
+        val py3 = FloatArray(cap)
+        val fDepth = FloatArray(cap)
+        val fColor = LongArray(cap)
+        val fMat = IntArray(cap)
+        val fSide = IntArray(cap)
+        val sortIdx = IntArray(cap)
+        val capacity = cap
+    }
+
+    private const val MAX_TRACK_FACES = 1024
+    private const val MAX_SHOWROOM_FACES = 10500
+    private val trackBuf = RenderBuf(MAX_TRACK_FACES)
+    private val showroomBuf by lazy { RenderBuf(MAX_SHOWROOM_FACES) }
+
+    private val wireStroke = Stroke(width = 0.85f)
+    private val wireColor = Color(0x6622D3EE)
+    private val sidewallTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xAAFFFFFF.toInt()
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
 
     // Smoothed DRS flap open fraction per car id (0f = closed, 1f = open)
     private val drsAnimMap = HashMap<String, Float>(8)
@@ -229,7 +244,9 @@ object CarRenderer {
             timeSec = timeSec,
             statsOut = statsOut,
             usePerspective = false, // World position already scaled by SceneProjector
-            helmetArgb = car.helmetColorArgb
+            helmetArgb = car.helmetColorArgb,
+            exhaustFlash = car.exhaustFlash,
+            exhaustIsBlue = car.exhaustIsBlue
         )
     }
 
@@ -261,7 +278,9 @@ object CarRenderer {
         rainBlink: Boolean,
         timeSec: Float,
         statsOut: IntArray,
-        helmetArgb: Long = 0L
+        helmetArgb: Long = 0L,
+        useShowroomMesh: Boolean = false,
+        wireframe: Boolean = false
     ) {
         statsOut[0] = 0; statsOut[1] = 0
         val horiz = zoomDist * cos(orbitPitch)
@@ -291,7 +310,7 @@ object CarRenderer {
             accentArgb = accentArgb,
             number = number,
             compoundArgb = compoundArgb,
-            lod = CarModel3D.LodLevel.LOD0_HERO,
+            lod = if (useShowroomMesh) CarModel3D.LodLevel.LOD0_SHOWROOM else CarModel3D.LodLevel.LOD0_HERO,
             quality = quality,
             atm = atm,
             envSpecArgb = envSpecArgb,
@@ -315,7 +334,8 @@ object CarRenderer {
             timeSec = timeSec,
             statsOut = statsOut,
             usePerspective = true,
-            helmetArgb = helmetArgb
+            helmetArgb = helmetArgb,
+            wireframe = wireframe
         )
     }
 
@@ -350,10 +370,16 @@ object CarRenderer {
         timeSec: Float,
         statsOut: IntArray,
         usePerspective: Boolean,
-        helmetArgb: Long = 0L
+        helmetArgb: Long = 0L,
+        wireframe: Boolean = false,
+        exhaustFlash: Float = 0f,
+        exhaustIsBlue: Boolean = false
     ) {
         val meta = CarTextureAtlas.metaForTeam(teamId)
         val mesh = CarModel3D.meshFor(lod)
+        val isShowroom = lod == CarModel3D.LodLevel.LOD0_SHOWROOM
+        val isHeroOrShowroom = isShowroom || lod == CarModel3D.LodLevel.LOD0_HERO
+        val buf = if (isShowroom) showroomBuf else trackBuf
         val highTier = quality == GraphicsQuality.HIGH || quality == GraphicsQuality.ULTRA
         val carbonShader = if (highTier && lod == CarModel3D.LodLevel.LOD0_HERO) CarTextureAtlas.getCarbonShader() else null
 
@@ -402,7 +428,7 @@ object CarRenderer {
             baseArgb: Long,
             sideSign: Int = 0
         ) {
-            if (drawCount >= MAX_DRAW_FACES) return
+            if (drawCount >= buf.capacity) return
 
             // Backface cull relative to camera vector
             val midX = (ax + bx + cx + dx) * 0.25f
@@ -427,43 +453,48 @@ object CarRenderer {
             val p2 = if (usePerspective) refDist / max(0.3f, cz2) else 1f
             val p3 = if (usePerspective) refDist / max(0.3f, cz3) else 1f
 
-            px0[drawCount] = screenCenterX + ((ax * rx + az * rz) * scalePxPerMeter * p0)
-            py0[drawCount] = screenCenterY - ((ax * ux + (ay - targetY) * uy + az * uz) * scalePxPerMeter * p0)
-            px1[drawCount] = screenCenterX + ((bx * rx + bz * rz) * scalePxPerMeter * p1)
-            py1[drawCount] = screenCenterY - ((bx * ux + (by - targetY) * uy + bz * uz) * scalePxPerMeter * p1)
-            px2[drawCount] = screenCenterX + ((cx * rx + cz * rz) * scalePxPerMeter * p2)
-            py2[drawCount] = screenCenterY - ((cx * ux + (cy - targetY) * uy + cz * uz) * scalePxPerMeter * p2)
-            px3[drawCount] = screenCenterX + ((dx * rx + dz * rz) * scalePxPerMeter * p3)
-            py3[drawCount] = screenCenterY - ((dx * ux + (dy - targetY) * uy + dz * uz) * scalePxPerMeter * p3)
+            buf.px0[drawCount] = screenCenterX + ((ax * rx + az * rz) * scalePxPerMeter * p0)
+            buf.py0[drawCount] = screenCenterY - ((ax * ux + (ay - targetY) * uy + az * uz) * scalePxPerMeter * p0)
+            buf.px1[drawCount] = screenCenterX + ((bx * rx + bz * rz) * scalePxPerMeter * p1)
+            buf.py1[drawCount] = screenCenterY - ((bx * ux + (by - targetY) * uy + bz * uz) * scalePxPerMeter * p1)
+            buf.px2[drawCount] = screenCenterX + ((cx * rx + cz * rz) * scalePxPerMeter * p2)
+            buf.py2[drawCount] = screenCenterY - ((cx * ux + (cy - targetY) * uy + cz * uz) * scalePxPerMeter * p2)
+            buf.px3[drawCount] = screenCenterX + ((dx * rx + dz * rz) * scalePxPerMeter * p3)
+            buf.py3[drawCount] = screenCenterY - ((dx * ux + (dy - targetY) * uy + dz * uz) * scalePxPerMeter * p3)
 
             // Hemisphere + directional sun Lambert + baked AO
             val ndotl = max(0f, nx * sunX + ny * sunY + nz * sunZ)
-            val hemi = 0.56f + ny * 0.22f
-            val lit = ((hemi * 0.62f + ndotl * 0.58f) * ao).coerceIn(0.24f, 1.24f)
+            val hemi = 0.56f + ny * 0.24f
+            val lit = ((hemi * 0.62f + ndotl * 0.58f) * ao).coerceIn(0.22f, 1.24f)
 
             var shaded = shadeColor(baseArgb, lit)
-            // Glossy paint & clearcoat env reflection
-            if (mat == CarModel3D.PartMat.PAINT || mat == CarModel3D.PartMat.HELMET) {
+            // Glossy clearcoat paint, helmet & reflective visor env highlights
+            if (mat == CarModel3D.PartMat.PAINT || mat == CarModel3D.PartMat.HELMET || mat == CarModel3D.PartMat.VISOR || mat == CarModel3D.PartMat.SPONSOR_PANEL) {
                 val viewLen = max(1e-4f, sqrt(vx * vx + vy * vy + vz * vz))
                 val hx = (sunX + vx / viewLen); val hy = (sunY + vy / viewLen); val hz = (sunZ + vz / viewLen)
                 val hLen = max(1e-4f, sqrt(hx * hx + hy * hy + hz * hz))
                 val specPow = max(0f, (nx * hx + ny * hy + nz * hz) / hLen)
-                val specAmt = if (highTier) {
-                    val tight = specPow * specPow * specPow * specPow * specPow
-                    (tight * 0.52f + (if (ny > 0.45f) 0.18f else 0.04f)).coerceIn(0f, 0.55f)
-                } else {
-                    (specPow * specPow * 0.22f).coerceIn(0f, 0.24f)
+                val specAmt = when {
+                    mat == CarModel3D.PartMat.VISOR -> {
+                        val vSpec = specPow * specPow * specPow
+                        (vSpec * 0.72f + (if (ny > 0.1f) 0.28f else 0.10f)).coerceIn(0.08f, 0.85f)
+                    }
+                    highTier -> {
+                        val tight = specPow * specPow * specPow * specPow * specPow
+                        (tight * 0.58f + (if (ny > 0.42f) 0.20f else 0.04f)).coerceIn(0f, 0.60f)
+                    }
+                    else -> (specPow * specPow * 0.24f).coerceIn(0f, 0.26f)
                 }
                 if (specAmt > 0.02f) {
                     shaded = SkyEnvironmentCache.lerpArgb(shaded, envSpecArgb, specAmt)
                 }
             }
 
-            fDepth[drawCount] = depth
-            fColor[drawCount] = shaded
-            fMat[drawCount] = mat.ordinal
-            fSide[drawCount] = sideSign
-            sortIdx[drawCount] = drawCount
+            buf.fDepth[drawCount] = depth
+            buf.fColor[drawCount] = shaded
+            buf.fMat[drawCount] = mat.ordinal
+            buf.fSide[drawCount] = sideSign
+            buf.sortIdx[drawCount] = drawCount
             drawCount++
         }
 
@@ -516,6 +547,10 @@ object CarRenderer {
                     else -> 0xFF660000L
                 }
                 CarModel3D.PartMat.RIM_ALLOY -> 0xFF94A3B8L
+                CarModel3D.PartMat.BRAKE_DISC -> if (brakeHeat > 0.12f) {
+                    SkyEnvironmentCache.lerpArgb(0xFF64748BL, 0xFFFF5A1FL, brakeHeat.coerceIn(0f, 1f))
+                } else 0xFF64748BL
+                CarModel3D.PartMat.BRAKE_CALIPER -> 0xFFDC2626L
                 else -> 0xFF141820L
             }
 
@@ -523,8 +558,13 @@ object CarRenderer {
             emitQuad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, nx, ny, nz, face.mat, face.ao, baseCol, sideSign)
         }
 
-        // ---- 2. Project 4 spinning/steering 3D wheels with compound ring & brake discs ----
-        val segs = if (lod == CarModel3D.LodLevel.LOD0_HERO) 10 else if (lod == CarModel3D.LodLevel.LOD1_MID) 6 else 4
+        // ---- 2. Project 4 spinning/steering 3D wheels ----
+        val segs = when (lod) {
+            CarModel3D.LodLevel.LOD0_SHOWROOM -> 20
+            CarModel3D.LodLevel.LOD0_HERO -> 12
+            CarModel3D.LodLevel.LOD1_MID -> 8
+            CarModel3D.LodLevel.LOD2_FAR -> 4
+        }
         val wheelBlur = (speed / 18f).coerceIn(0f, 1f)
         val spinAngle = wheelSpin * 2.5f
 
@@ -537,9 +577,7 @@ object CarRenderer {
             val isFront = wi < 2
             val steer = if (isFront) steerAngle else 0f
             val cs = cos(steer); val ss = sin(steer)
-            val sideOut = if (wcx >= 0f) 1f else -1f
 
-            // Tread cylinder strips around circumference
             val stepAngle = (2.0 * PI / segs).toFloat()
             for (si in 0 until segs) {
                 val a0 = si * stepAngle + spinAngle * (1f - wheelBlur * 0.7f)
@@ -562,67 +600,74 @@ object CarRenderer {
             }
         }
 
-        // ---- 3. Insertion sort back-to-front (fast & zero-allocation for ~250 faces) ----
-        for (i in 1 until drawCount) {
-            val keyIdx = sortIdx[i]
-            val keyDepth = fDepth[keyIdx]
-            var j = i - 1
-            while (j >= 0 && fDepth[sortIdx[j]] < keyDepth) {
-                sortIdx[j + 1] = sortIdx[j]
-                j--
+        // ---- 3. Sort back-to-front (O(n log n) QuickSort for dense Showroom mesh, insertion for lean track) ----
+        if (drawCount > 512) {
+            quickSortDesc(buf.sortIdx, buf.fDepth, 0, drawCount - 1)
+        } else {
+            for (i in 1 until drawCount) {
+                val keyIdx = buf.sortIdx[i]
+                val keyDepth = buf.fDepth[keyIdx]
+                var j = i - 1
+                while (j >= 0 && buf.fDepth[buf.sortIdx[j]] < keyDepth) {
+                    buf.sortIdx[j + 1] = buf.sortIdx[j]
+                    j--
+                }
+                buf.sortIdx[j + 1] = keyIdx
             }
-            sortIdx[j + 1] = keyIdx
         }
 
-        // ---- 4. Paint sorted quads ----
+        // ---- 4. Paint sorted quads (with optional wireframe inspection stroke) ----
         with(scope) {
             for (k in 0 until drawCount) {
-                val i = sortIdx[k]
-                val matOrd = fMat[i]
-                val matCol = Color(fColor[i])
+                val i = buf.sortIdx[k]
+                val matOrd = buf.fMat[i]
+                val matCol = Color(buf.fColor[i])
                 quadPath.reset()
-                quadPath.moveTo(px0[i], py0[i])
-                quadPath.lineTo(px1[i], py1[i])
-                quadPath.lineTo(px2[i], py2[i])
-                quadPath.lineTo(px3[i], py3[i])
+                quadPath.moveTo(buf.px0[i], buf.py0[i])
+                quadPath.lineTo(buf.px1[i], buf.py1[i])
+                quadPath.lineTo(buf.px2[i], buf.py2[i])
+                quadPath.lineTo(buf.px3[i], buf.py3[i])
                 quadPath.close()
 
-                // Apply procedural 512x512 twill carbon weave shader on HIGH/ULTRA LOD0 carbon aero
+                // Apply procedural 512x512 twill carbon weave shader on HIGH/ULTRA track hero carbon aero
                 if (carbonShader != null && (matOrd == CarModel3D.PartMat.CARBON.ordinal || matOrd == CarModel3D.PartMat.SUSPENSION.ordinal)) {
                     carbonAndroidPath.reset()
-                    carbonAndroidPath.moveTo(px0[i], py0[i])
-                    carbonAndroidPath.lineTo(px1[i], py1[i])
-                    carbonAndroidPath.lineTo(px2[i], py2[i])
-                    carbonAndroidPath.lineTo(px3[i], py3[i])
+                    carbonAndroidPath.moveTo(buf.px0[i], buf.py0[i])
+                    carbonAndroidPath.lineTo(buf.px1[i], buf.py1[i])
+                    carbonAndroidPath.lineTo(buf.px2[i], buf.py2[i])
+                    carbonAndroidPath.lineTo(buf.px3[i], buf.py3[i])
                     carbonAndroidPath.close()
                     carbonFillPaint.shader = carbonShader
                     carbonFillPaint.alpha = 235
                     drawIntoCanvas { canvas ->
                         canvas.nativeCanvas.drawPath(carbonAndroidPath, carbonFillPaint)
                     }
-                    // Subtle tint pass for lighting/AO modulation
                     drawPath(quadPath, matCol.copy(alpha = 0.45f))
                 } else {
                     drawPath(quadPath, matCol)
                 }
 
-                // Crisp fictional sponsor wordmark on hero sidepod panel & race number on nose deck
-                if (lod == CarModel3D.LodLevel.LOD0_HERO && scalePxPerMeter > 22f) {
+                if (wireframe) {
+                    drawPath(quadPath, wireColor, style = wireStroke)
+                }
+
+                // Crisp fictional sponsor wordmark on hero/showroom sidepod panel & race number on nose deck
+                if (isHeroOrShowroom && scalePxPerMeter > 22f) {
                     if (matOrd == CarModel3D.PartMat.SPONSOR_PANEL.ordinal) {
-                        val mx = (px0[i] + px1[i] + px2[i] + px3[i]) * 0.25f
-                        val my = (py0[i] + py1[i] + py2[i] + py3[i]) * 0.25f
-                        val segW = abs(px1[i] - px0[i])
+                        val mx = (buf.px0[i] + buf.px1[i] + buf.px2[i] + buf.px3[i]) * 0.25f
+                        val my = (buf.py0[i] + buf.py1[i] + buf.py2[i] + buf.py3[i]) * 0.25f
+                        val segW = abs(buf.px1[i] - buf.px0[i])
                         if (segW > 24f) {
-                            sponsorPaint.textSize = (segW * 0.22f).coerceIn(7f, 22f)
+                            sponsorPaint.textSize = (segW * 0.22f).coerceIn(7f, 24f)
                             sponsorPaint.color = contrastPaintColor(primaryArgb)
                             drawIntoCanvas { canvas ->
                                 canvas.nativeCanvas.drawText(meta.sponsorMain, mx, my + sponsorPaint.textSize * 0.35f, sponsorPaint)
                             }
                         }
                     } else if (matOrd == CarModel3D.PartMat.NUMBER_PANEL.ordinal) {
-                        val mx = (px0[i] + px1[i] + px2[i] + px3[i]) * 0.25f
-                        val my = (py0[i] + py1[i] + py2[i] + py3[i]) * 0.25f
-                        numberPaint.textSize = (scalePxPerMeter * 0.16f).coerceIn(7f, 22f)
+                        val mx = (buf.px0[i] + buf.px1[i] + buf.px2[i] + buf.px3[i]) * 0.25f
+                        val my = (buf.py0[i] + buf.py1[i] + buf.py2[i] + buf.py3[i]) * 0.25f
+                        numberPaint.textSize = (scalePxPerMeter * 0.16f).coerceIn(7f, 24f)
                         numberPaint.color = contrastPaintColor(accentArgb)
                         drawIntoCanvas { canvas ->
                             canvas.nativeCanvas.drawText(numberLabel(number), mx, my + numberPaint.textSize * 0.35f, numberPaint)
@@ -706,20 +751,35 @@ object CarRenderer {
                             style = Stroke(width = (rPx * 0.14f).coerceAtLeast(1.6f))
                         )
                     }
-                    // Subtle sidewall arc highlight ("APEX ZERO" tick markers)
-                    if (lod == CarModel3D.LodLevel.LOD0_HERO && rPx > 14f) {
-                        val tickCol = Color(0x88FFFFFF)
+                    // Curved sidewall lettering ticks & "APEX ZERO" badge on hero/showroom cars
+                    if (isHeroOrShowroom && rPx > 14f) {
+                        val tickCol = Color(0x99FFFFFF)
                         val t0 = spinAngle + 0.4f
                         val t1 = spinAngle + PI.toFloat() + 0.4f
-                        drawCircle(tickCol, radius = (rPx * 0.06f).coerceAtLeast(1.2f), center = Offset(hx + cos(t0) * ellipseW * 0.44f, hy + sin(t0) * ellipseH * 0.44f))
-                        drawCircle(tickCol, radius = (rPx * 0.06f).coerceAtLeast(1.2f), center = Offset(hx + cos(t1) * ellipseW * 0.44f, hy + sin(t1) * ellipseH * 0.44f))
+                        drawCircle(tickCol, radius = (rPx * 0.055f).coerceAtLeast(1.2f), center = Offset(hx + cos(t0) * ellipseW * 0.44f, hy + sin(t0) * ellipseH * 0.44f))
+                        drawCircle(tickCol, radius = (rPx * 0.055f).coerceAtLeast(1.2f), center = Offset(hx + cos(t1) * ellipseW * 0.44f, hy + sin(t1) * ellipseH * 0.44f))
+                        if (rPx > 26f && wheelBlur < 0.55f && squash > 0.45f) {
+                            sidewallTextPaint.textSize = (rPx * 0.16f).coerceIn(6f, 13f)
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawText("APEX", hx, hy - ellipseH * 0.36f, sidewallTextPaint)
+                                canvas.nativeCanvas.drawText("ZERO", hx, hy + ellipseH * 0.43f, sidewallTextPaint)
+                            }
+                        }
+                    }
+                    // Subtle heat shimmer glow over hard-braking hubs
+                    if (brakeHeat > 0.55f && highTier && rPx > 14f) {
+                        drawOval(
+                            Color(0x28FF8A2B),
+                            Offset(hx - ellipseW * 0.52f, hy - ellipseH * 0.58f),
+                            Size(ellipseW * 1.04f, ellipseH * 1.16f)
+                        )
                     }
                     statsOut[0] += 4; statsOut[1] += 10
                 }
             }
 
-            // ---- 6. Rear rain light / brake light bloom & ERS boost exhaust flame ----
-            val tailZ = -2.34f
+            // ---- 6. Rear rain light / brake light bloom, ERS boost flame & shift backfire cone ----
+            val tailZ = -2.64f
             val dzTail = (0f - camLocalX) * fx + (0.25f - camLocalY) * fy + (tailZ - camLocalZ) * fz
             if (dzTail > 0.1f && camLocalZ < 0.8f) {
                 val pT = if (usePerspective) fLen / max(0.3f, dzTail) else 1f
@@ -730,6 +790,31 @@ object CarRenderer {
                     drawCircle(Color(0x8800E5FF), radius = fl, center = Offset(tx, ty))
                     drawCircle(Color(0xEEFFFFFF), radius = fl * 0.42f, center = Offset(tx, ty))
                     statsOut[0] += 2; statsOut[1] += 4
+                }
+                if (exhaustFlash > 0.04f) {
+                    val exZ0 = -2.56f
+                    val exZ1 = exZ0 - (0.38f + exhaustFlash * 0.72f)
+                    val dzEx0 = (0f - camLocalX) * fx + (0.31f - camLocalY) * fy + (exZ0 - camLocalZ) * fz
+                    val dzEx1 = (0f - camLocalX) * fx + (0.32f - camLocalY) * fy + (exZ1 - camLocalZ) * fz
+                    if (dzEx0 > 0.1f && dzEx1 > 0.1f) {
+                        val p0 = if (usePerspective) fLen / max(0.3f, dzEx0) else 1f
+                        val p1 = if (usePerspective) fLen / max(0.3f, dzEx1) else 1f
+                        val sx0 = screenCenterX + ((exZ0 * rz) * scalePxPerMeter * p0)
+                        val sy0 = screenCenterY - (((0.31f - targetY) * uy + exZ0 * uz) * scalePxPerMeter * p0)
+                        val sx1 = screenCenterX + ((exZ1 * rz) * scalePxPerMeter * p1)
+                        val sy1 = screenCenterY - (((0.32f - targetY) * uy + exZ1 * uz) * scalePxPerMeter * p1)
+                        val coreR = scalePxPerMeter * p0 * (0.16f + exhaustFlash * 0.18f)
+                        val outerCol = if (exhaustIsBlue) Color(0xFF0EA5E9) else Color(0xFFFF4500)
+                        val midCol = if (exhaustIsBlue) Color(0xFF38BDF8) else Color(0xFFFFB000)
+                        if (quality.postFxEnabled) {
+                            drawCircle(outerCol.copy(alpha = exhaustFlash * 0.34f), radius = coreR * 2.2f, center = Offset(sx0, sy0))
+                            statsOut[0] += 1; statsOut[1] += 2
+                        }
+                        drawLine(outerCol.copy(alpha = exhaustFlash * 0.80f), Offset(sx0, sy0), Offset(sx1, sy1), strokeWidth = (coreR * 1.45f).coerceIn(2f, 24f))
+                        drawLine(midCol.copy(alpha = exhaustFlash * 0.92f), Offset(sx0, sy0), Offset((sx0 + sx1) * 0.5f, (sy0 + sy1) * 0.5f), strokeWidth = (coreR * 0.95f).coerceIn(1.5f, 16f))
+                        drawCircle(Color(0xFFFFFFFF).copy(alpha = exhaustFlash * 0.96f), radius = coreR * 0.52f, center = Offset(sx0, sy0))
+                        statsOut[0] += 3; statsOut[1] += 6
+                    }
                 }
                 if (isBraking || rainBlink || atm.floodlightsOn) {
                     val glowR = scalePxPerMeter * pT * (if (isBraking) 0.24f else 0.15f)
@@ -786,6 +871,25 @@ object CarRenderer {
             )
             statsOut[0] += 2; statsOut[1] += 4
         }
+    }
+
+    private fun quickSortDesc(idx: IntArray, depths: FloatArray, low: Int, high: Int) {
+        var l = low
+        var h = high
+        val pivot = depths[idx[(low + high) ushr 1]]
+        while (l <= h) {
+            while (depths[idx[l]] > pivot) l++
+            while (depths[idx[h]] < pivot) h--
+            if (l <= h) {
+                val tmp = idx[l]
+                idx[l] = idx[h]
+                idx[h] = tmp
+                l++
+                h--
+            }
+        }
+        if (low < h) quickSortDesc(idx, depths, low, h)
+        if (l < high) quickSortDesc(idx, depths, l, high)
     }
 
     private fun stepSmooth(map: HashMap<String, Float>, key: String, target: Float, rate: Float): Float {

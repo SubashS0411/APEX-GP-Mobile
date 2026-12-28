@@ -3,7 +3,7 @@ package com.example.game.effects
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class ParticleKind { SMOKE, SPARK, FLAME, HEAT, SPRAY, DUST, DEBRIS }
+enum class ParticleKind { SMOKE, SPARK, FLAME, HEAT, SPRAY, DUST, DEBRIS, BACKFIRE }
 
 class Particle {
     var active = false
@@ -11,6 +11,8 @@ class Particle {
     var x = 0f; var y = 0f; var z = 0f
     var vx = 0f; var vy = 0f; var vz = 0f
     var life = 0f; var maxLife = 0.5f; var size = 0.4f
+    var intensity = 1f
+    var isCoolFlame = false
 }
 
 class SkidMark {
@@ -58,6 +60,8 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
             p.maxLife = 0.5f
             p.x = 0f; p.y = 0f; p.z = 0f
             p.vx = 0f; p.vy = 0f; p.vz = 0f
+            p.intensity = 1f
+            p.isCoolFlame = false
         }
         for (i in skids.indices) {
             val s = skids[i]
@@ -91,6 +95,93 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
         p.x = x + (rand() - 0.5f) * 0.35f; p.y = y; p.z = z + (rand() - 0.5f) * 0.35f
         p.vx = vx + (rand() - 0.5f) * 1.8f; p.vy = vy + rand() * 1.2f; p.vz = vz + (rand() - 0.5f) * 1.8f
         p.size = size; p.maxLife = life; p.life = 0f
+        p.intensity = 1f; p.isCoolFlame = false
+    }
+
+    /**
+     * Emits a directional exhaust flame & backfire burst from the tailpipe exit.
+     * Downshifts produce fiery amber-orange pops with hot embers and subtle smoke wisps;
+     * high-RPM upshifts emit crisp blue-white ignition-cut tongues.
+     */
+    fun emitBackfire(
+        x: Float, y: Float, z: Float,
+        carVx: Float, carVz: Float,
+        backDirX: Float, backDirZ: Float,
+        intensity: Float,
+        isDownshift: Boolean,
+        tierScale: Int = 2 // 0=LOW, 1=MED, 2=HIGH/ULTRA
+    ) {
+        val clampedInt = intensity.coerceIn(0.4f, 1.4f)
+        val flameCount = when {
+            tierScale <= 0 -> 1
+            tierScale == 1 -> if (isDownshift) 2 else 1
+            else -> if (isDownshift) 4 else 2
+        }
+        val ejectBase = if (isDownshift) 6.5f + clampedInt * 5.0f else 8.5f + clampedInt * 4.5f
+        val baseSize = if (isDownshift) 0.28f * clampedInt else 0.23f * clampedInt
+        val baseLife = if (isDownshift) 0.14f + 0.06f * rand() else 0.10f + 0.04f * rand()
+
+        for (i in 0 until flameCount) {
+            val limit = activeParticleLimit
+            val p = items[pCursor]; pCursor = (pCursor + 1) % limit
+            val spread = (rand() - 0.5f) * 1.4f
+            val ej = ejectBase * (0.72f + rand() * 0.55f)
+            p.active = true
+            p.kind = ParticleKind.BACKFIRE
+            p.x = x + (rand() - 0.5f) * 0.08f
+            p.y = y + (rand() - 0.5f) * 0.06f
+            p.z = z + (rand() - 0.5f) * 0.08f
+            p.vx = carVx * 0.32f + backDirX * ej + backDirZ * spread
+            p.vy = 0.22f + (rand() - 0.35f) * 1.1f
+            p.vz = carVz * 0.32f + backDirZ * ej - backDirX * spread
+            p.size = baseSize * (0.78f + rand() * 0.42f)
+            p.maxLife = baseLife * (0.8f + rand() * 0.4f)
+            p.life = 0f
+            p.intensity = clampedInt
+            p.isCoolFlame = !isDownshift
+        }
+
+        // Trailing ember sparks on downshifts (Medium+) and crisp spark flick on high-RPM upshifts (High/Ultra)
+        val sparkCount = when {
+            isDownshift && tierScale >= 2 -> 3
+            isDownshift && tierScale == 1 -> 1
+            !isDownshift && tierScale >= 2 -> 1
+            else -> 0
+        }
+        for (i in 0 until sparkCount) {
+            val ej = ejectBase * (1.05f + rand() * 0.65f)
+            val spread = (rand() - 0.5f) * 2.8f
+            val p = items[pCursor]; pCursor = (pCursor + 1) % activeParticleLimit
+            p.active = true
+            p.kind = ParticleKind.SPARK
+            p.x = x + (rand() - 0.5f) * 0.06f
+            p.y = y + (rand() - 0.5f) * 0.06f
+            p.z = z + (rand() - 0.5f) * 0.06f
+            p.vx = carVx * 0.25f + backDirX * ej + backDirZ * spread
+            p.vy = 0.8f + rand() * 2.2f
+            p.vz = carVz * 0.25f + backDirZ * ej - backDirX * spread
+            p.size = 0.12f
+            p.maxLife = 0.18f + rand() * 0.12f
+            p.life = 0f
+            p.intensity = clampedInt
+            p.isCoolFlame = false
+        }
+
+        // Small unburnt-fuel exhaust smoke puff on hard downshift (High/Ultra)
+        if (isDownshift && tierScale >= 2) {
+            val p = items[pCursor]; pCursor = (pCursor + 1) % activeParticleLimit
+            p.active = true
+            p.kind = ParticleKind.SMOKE
+            p.x = x; p.y = y + 0.04f; p.z = z
+            p.vx = carVx * 0.18f + backDirX * 3.2f
+            p.vy = 0.85f
+            p.vz = carVz * 0.18f + backDirZ * 3.2f
+            p.size = 0.26f
+            p.maxLife = 0.30f
+            p.life = 0f
+            p.intensity = 0.6f
+            p.isCoolFlame = false
+        }
     }
 
     fun emitSparks(x: Float, y: Float, z: Float, count: Int = 8) {
@@ -157,6 +248,16 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
                         p.y = 0.04f
                         p.vy = -p.vy * 0.35f
                         p.vx *= 0.72f; p.vz *= 0.72f
+                    }
+                }
+                ParticleKind.BACKFIRE -> {
+                    // Combusting exhaust tongue expands rapidly then tapers sharply against rushing air
+                    p.vx *= 0.88f; p.vz *= 0.88f
+                    p.vy += 0.9f * dt
+                    if (p.life < p.maxLife * 0.32f) {
+                        p.size += dt * 1.15f
+                    } else {
+                        p.size *= 0.86f
                     }
                 }
             }

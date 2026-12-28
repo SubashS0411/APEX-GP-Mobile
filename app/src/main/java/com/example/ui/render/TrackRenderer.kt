@@ -525,6 +525,23 @@ class TrackRenderer {
                         val dCol = if (((p.x + p.z) * 10f).toInt() and 1 == 0) Color(0xFFE11D2E) else Color(0xFFF8FAFC)
                         drawRect(dCol.copy(alpha = life), Offset(sx - rad * 0.6f, sy - rad * 0.6f), Size(rad * 1.2f, rad * 1.2f))
                     }
+                    ParticleKind.BACKFIRE -> {
+                        val flicker = 0.82f + 0.36f * abs(sin(timeSec * 64f + p.x * 3.1f + p.z))
+                        val outerCol = if (p.isCoolFlame) Color(0xFF0EA5E9) else Color(0xFFFF4500)
+                        val midCol = if (p.isCoolFlame) Color(0xFF38BDF8) else Color(0xFFFFA500)
+                        if (proj.project(p.x - p.vx * 0.042f, p.y - p.vy * 0.042f, p.z - p.vz * 0.042f)) {
+                            val tx = proj.outX; val ty = proj.outY
+                            drawLine(outerCol.copy(alpha = life * 0.68f), Offset(tx, ty), Offset(sx, sy), strokeWidth = (rad * 2.1f * flicker).coerceIn(2.5f, 22f))
+                            drawLine(midCol.copy(alpha = life * 0.88f), Offset((tx + sx) * 0.5f, (ty + sy) * 0.5f), Offset(sx, sy), strokeWidth = (rad * 1.25f * flicker).coerceIn(1.8f, 14f))
+                            drawCircle(Color(0xFFFFFFFF).copy(alpha = life * 0.94f), rad * 0.52f * flicker, Offset(sx, sy))
+                            stats[0] += 2
+                        } else {
+                            drawCircle(outerCol.copy(alpha = life * 0.72f), rad * 1.35f * flicker, Offset(sx, sy))
+                            drawCircle(midCol.copy(alpha = life * 0.90f), rad * 0.85f * flicker, Offset(sx, sy))
+                            drawCircle(Color(0xFFFFFFFF).copy(alpha = life * 0.95f), rad * 0.42f * flicker, Offset(sx, sy))
+                            stats[0] += 2
+                        }
+                    }
                 }
                 stats[0] += 1
             }

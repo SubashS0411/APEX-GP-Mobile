@@ -57,6 +57,12 @@ class Vehicle(
     var surfaceDisturbanceY = 0f
     var lastLongAccel = 0f
     var lastLatAccel = 0f
+    // Visual-only exhaust backfire & shift flame state (zero physics effect)
+    var prevGearVisual = 1
+    var prevRpmFracVisual = 0f
+    var exhaustFlash = 0f
+    var exhaustIsBlue = false
+    var revPopCooldownSec = 0f
     val telemetry = com.example.game.PhysicsTelemetry()
 
     // Track progress & race timing
