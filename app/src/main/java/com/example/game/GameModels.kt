@@ -53,10 +53,38 @@ enum class PitState {
     EXITING
 }
 
-enum class AssistLevel(val label: String, val gripHelp: Float, val stabilityHelp: Float, val brakeAssist: Boolean) {
-    EASY("EASY", 1.08f, 1.25f, true),
-    MEDIUM("MED", 1.02f, 1.05f, false),
-    PRO("PRO", 1.00f, 1.00f, false)
+enum class AssistLevel(
+    val label: String,
+    val gripHelp: Float,
+    val stabilityHelp: Float,
+    val brakeAssist: Boolean,
+    val tractionControl: Boolean,
+    val stabilityControl: Boolean,
+    val steerAssistBlend: Float
+) {
+    EASY("EASY", 1.06f, 1.28f, true, true, true, 0.28f),
+    MEDIUM("MED", 1.00f, 1.08f, false, true, true, 0.0f),
+    PRO("PRO", 1.00f, 1.00f, false, false, false, 0.0f)
+}
+
+enum class HandlingPreset(
+    val label: String,
+    val gripMult: Float,
+    val downforceMult: Float,
+    val brakeMult: Float,
+    val torqueMult: Float,
+    val pacejkaPeakSlipRad: Float,
+    val driftRearGrip: Float,
+    val slipLimitDeg: Float
+) {
+    ARCADE("ARCADE", 1.12f, 1.12f, 1.12f, 1.08f, 0.19f, 0.56f, 32f),
+    BALANCED("BALANCED", 1.00f, 1.00f, 1.00f, 1.00f, 0.16f, 0.48f, 35f),
+    SIM("SIM", 0.94f, 0.96f, 0.95f, 0.98f, 0.135f, 0.40f, 44f)
+}
+
+enum class SteerControlMode(val label: String) {
+    BUTTONS("ARROWS"),
+    ANALOG_TOUCH("DRAG STEER")
 }
 
 enum class GraphicsQuality(
@@ -115,7 +143,7 @@ enum class GraphicsQuality(
     }
 }
 
-enum class SurfaceType { ASPHALT, KERB, GRASS, GRAVEL, PIT_LANE }
+enum class SurfaceType { ASPHALT, KERB, RUNOFF, GRASS, GRAVEL, SAND, PIT_LANE }
 
 @Immutable
 data class AtmosphereProfile(
@@ -226,6 +254,58 @@ data class DriverRaceStanding(
     val pitStops: Int = 0
 )
 
+/** Pre-allocated per-wheel physics telemetry (FL=0, FR=1, RL=2, RR=3). Zero GC per tick. */
+class WheelTelemetry {
+    var slipAngleRad: Float = 0f
+    var slipRatio: Float = 0f
+    var loadN: Float = 0f
+    var latForceN: Float = 0f
+    var longForceN: Float = 0f
+    var gripUsage: Float = 0f
+    var locked: Boolean = false
+    var surface: SurfaceType = SurfaceType.ASPHALT
+}
+
+/** Pre-allocated vehicle physics telemetry for audio, camera, haptics, visuals & debug HUD. */
+class PhysicsTelemetry {
+    var speedKmh: Float = 0f
+    var latG: Float = 0f
+    var longG: Float = 0f
+    var bodySlipDeg: Float = 0f
+    var gear: Int = 1
+    var rpm: Float = GameConfig.RPM_IDLE
+    var gripUsagePct: Float = 0f
+    var steerAngleRad: Float = 0f
+    var anyWheelLocked: Boolean = false
+    var counterSteerActive: Boolean = false
+    val wheels: Array<WheelTelemetry> = Array(4) { WheelTelemetry() }
+}
+
+@Immutable
+data class TelemetrySnapshot(
+    val latG: Float = 0f,
+    val longG: Float = 0f,
+    val bodySlipDeg: Float = 0f,
+    val gripUsagePct: Int = 0,
+    val anyLocked: Boolean = false,
+    val flSlipDeg: Float = 0f,
+    val frSlipDeg: Float = 0f,
+    val rlSlipDeg: Float = 0f,
+    val rrSlipDeg: Float = 0f,
+    val flLoadKn: Float = 0f,
+    val frLoadKn: Float = 0f,
+    val rlLoadKn: Float = 0f,
+    val rrLoadKn: Float = 0f,
+    val flLatN: Float = 0f,
+    val frLatN: Float = 0f,
+    val rlLatN: Float = 0f,
+    val rrLatN: Float = 0f,
+    val flLongN: Float = 0f,
+    val frLongN: Float = 0f,
+    val rlLongN: Float = 0f,
+    val rrLongN: Float = 0f
+)
+
 @Immutable
 data class HudSnapshot(
     val phase: RacePhase = RacePhase.COUNTDOWN,
@@ -258,6 +338,8 @@ data class HudSnapshot(
     val timeOfDay: TimeOfDayPreset = TimeOfDayPreset.AUTO,
     val weather: WeatherSnapshot = WeatherSnapshot(),
     val assistLevel: AssistLevel = AssistLevel.EASY,
+    val handlingPreset: HandlingPreset = HandlingPreset.BALANCED,
+    val steerControlMode: SteerControlMode = SteerControlMode.BUTTONS,
     val autoThrottle: Boolean = false,
     val tyreCompound: TyreCompound = TyreCompound.SLICK,
     val tyreWear: Float = 0f,
@@ -267,6 +349,7 @@ data class HudSnapshot(
     val boxRecommended: Boolean = false,
     val showPerfOverlay: Boolean = false,
     val perf: PerfSnapshot = PerfSnapshot(),
+    val telemetry: TelemetrySnapshot = TelemetrySnapshot(),
     val muted: Boolean = false,
     val tiltEnabled: Boolean = false,
     val isCareerRace: Boolean = true
@@ -277,7 +360,8 @@ data class InputState(
     var throttle: Float = 0f,
     var brake: Float = 0f,
     var handbrake: Boolean = false,
-    var boost: Boolean = false
+    var boost: Boolean = false,
+    var isAnalogSteer: Boolean = false
 ) {
     fun clear() {
         steer = 0f
@@ -285,5 +369,6 @@ data class InputState(
         brake = 0f
         handbrake = false
         boost = false
+        isAnalogSteer = false
     }
 }

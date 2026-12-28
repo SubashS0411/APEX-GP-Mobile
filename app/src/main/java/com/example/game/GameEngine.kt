@@ -64,6 +64,8 @@ class GameEngine(
     var timeOfDayPreset = TimeOfDayPreset.AUTO
     var weatherPreset = WeatherPreset.DYNAMIC
     var assistLevel = AssistLevel.EASY
+    var handlingPreset = HandlingPreset.BALANCED
+    var steerControlMode = SteerControlMode.BUTTONS
     var autoThrottle = false
     var showPerfOverlay = false
     var tiltEnabled = false
@@ -93,6 +95,7 @@ class GameEngine(
 
     // Player inputs
     var touchSteer = 0f; var tiltSteer = 0f
+    var touchSteerAnalog = false
     var touchThrottle = 0f; var touchBrake = 0f
     var touchHandbrake = false; var touchBoost = false
 
@@ -173,6 +176,17 @@ class GameEngine(
         pushHud()
     }
 
+    fun applyHandlingPreset(preset: HandlingPreset) {
+        handlingPreset = preset
+        pushHud()
+    }
+
+    fun applySteerControlMode(mode: SteerControlMode) {
+        steerControlMode = mode
+        if (mode == SteerControlMode.BUTTONS) touchSteerAnalog = false
+        pushHud()
+    }
+
     fun applyAutoThrottle(enabled: Boolean) {
         autoThrottle = enabled
         pushHud()
@@ -214,7 +228,7 @@ class GameEngine(
         weather.reset(weatherPreset, circuit.round, raceSeed)
 
         // Clear any lingering input flags on restart
-        touchSteer = 0f; tiltSteer = 0f
+        touchSteer = 0f; tiltSteer = 0f; touchSteerAnalog = false
         touchThrottle = 0f; touchBrake = 0f
         touchHandbrake = false; touchBoost = false
 
@@ -434,11 +448,13 @@ class GameEngine(
         // Procedural audio sync
         audio.active = !demoMode && phase != RacePhase.FINISHED
         if (audio.active) {
+            val gripSqueal = ((playerCar.telemetry.gripUsagePct - 82f) / 18f).coerceIn(0f, 1f)
+            val driftCue = if (playerCar.isDrifting) max(gripSqueal, (abs(playerCar.lateralSpeed) / 14f).coerceIn(0f, 1f)) else gripSqueal * 0.7f
             audio.update(
                 rpmFraction = playerCar.rpmFraction,
                 throttle = playerCar.throttleSmoothed,
                 speedNorm = (playerCar.speed / GameConfig.BASE_TOP_SPEED).coerceIn(0f, 1f),
-                drift = if (playerCar.isDrifting) (abs(playerCar.lateralSpeed) / 14f).coerceIn(0f, 1f) else 0f,
+                drift = driftCue,
                 boosting = playerCar.boosting
             )
             if (playerCar.gear > lastGear && playerCar.speed > 12f) onGearShift()
@@ -526,8 +542,10 @@ class GameEngine(
                     car.finished -> aiDriver.driveAutoCruise(car, 30f)
                     car.pitState == PitState.BOXED -> car.input.clear()
                     else -> {
-                        val s = if (tiltEnabled && abs(touchSteer) < 0.05f) tiltSteer else touchSteer
+                        val usingTilt = tiltEnabled && abs(touchSteer) < 0.05f
+                        val s = if (usingTilt) tiltSteer else touchSteer
                         car.input.steer = s.coerceIn(-1f, 1f)
+                        car.input.isAnalogSteer = usingTilt || touchSteerAnalog
                         val autoGas = autoThrottle && touchBrake < 0.08f && !touchHandbrake
                         car.input.throttle = if (autoGas) 1f else touchThrottle.coerceIn(0f, 1f)
                         car.input.brake = touchBrake.coerceIn(0f, 1f)
@@ -556,7 +574,7 @@ class GameEngine(
                 }
             }
             val carAssist = if (car.isPlayer) assistLevel else AssistLevel.MEDIUM
-            VehiclePhysics.step(car, track, physPhase, dt, weather.wetness, carAssist)
+            VehiclePhysics.step(car, track, physPhase, dt, weather.wetness, carAssist, handlingPreset, cars)
 
             if (!demoMode && !car.finished && physPhase != RacePhase.COUNTDOWN) {
                 val lapDone = checkpoints.update(prevT, car.trackT, car.checkpointMask, car.lastCheckpoint) { m, l ->
@@ -639,7 +657,8 @@ class GameEngine(
             val rx = c.x - sinH * 1.9f; val rz = c.z - cosH * 1.9f
 
             val heavyBraking = c.isBraking && c.speed > 26f
-            val cornerExitSlip = c.isDrifting || (heavyBraking && abs(c.steerAngle) > 0.1f)
+            val lockedWheel = c.lockupFront || c.lockupRear
+            val cornerExitSlip = c.isDrifting || lockedWheel || (heavyBraking && abs(c.steerAngle) > 0.1f)
             // Wet-track rooster-tail water spray behind slick/inter tyres
             if (weather.wetness > 0.2f && c.speed > 18f && c.pitState != PitState.BOXED) {
                 val sprayLife = 0.28f + weather.wetness * 0.25f
@@ -648,9 +667,13 @@ class GameEngine(
                 particles.emit(ParticleKind.SPRAY, rx - cosH * 0.85f, c.y + 0.3f, rz + sinH * 0.85f, -c.vx * 0.14f, 0.9f + weather.wetness * 0.9f, -c.vz * 0.14f, spraySize, sprayLife)
             }
 
-            // Dust clouds on grass & gravel run-off areas
-            if ((c.surface == SurfaceType.GRASS || c.surface == SurfaceType.GRAVEL) && c.speed > 10f && c.pitState != PitState.BOXED) {
-                val dSize = if (c.surface == SurfaceType.GRAVEL) 0.64f else 0.48f
+            // Dust clouds on grass, gravel & sand run-off areas
+            if ((c.surface == SurfaceType.GRASS || c.surface == SurfaceType.GRAVEL || c.surface == SurfaceType.SAND) && c.speed > 10f && c.pitState != PitState.BOXED) {
+                val dSize = when (c.surface) {
+                    SurfaceType.SAND -> 0.72f
+                    SurfaceType.GRAVEL -> 0.64f
+                    else -> 0.48f
+                }
                 particles.emitDust(rx + cosH * 0.82f, c.y + 0.22f, rz - sinH * 0.82f, -c.vx * 0.14f, -c.vz * 0.14f, dSize, 0.56f)
                 if (quality != GraphicsQuality.LOW) {
                     particles.emitDust(rx - cosH * 0.82f, c.y + 0.22f, rz + sinH * 0.82f, -c.vx * 0.14f, -c.vz * 0.14f, dSize, 0.52f)
@@ -663,14 +686,21 @@ class GameEngine(
                 particles.emitDebris(rx, c.y + 0.16f, rz, -c.vx * 0.20f, -c.vz * 0.20f, chipCount)
             }
 
-            if (c.isDrifting || heavyBraking) {
-                if (c.isDrifting && weather.wetness < 0.35f && c.surface == SurfaceType.ASPHALT) {
-                    particles.emit(ParticleKind.SMOKE, rx + cosH * 0.85f, c.y + 0.25f, rz - sinH * 0.85f, -c.vx * 0.1f, 0.55f, -c.vz * 0.1f, 0.54f, 0.58f)
-                    particles.emit(ParticleKind.SMOKE, rx - cosH * 0.85f, c.y + 0.25f, rz + sinH * 0.85f, -c.vx * 0.1f, 0.55f, -c.vz * 0.1f, 0.54f, 0.58f)
+            if (c.isDrifting || heavyBraking || lockedWheel) {
+                if ((c.isDrifting || lockedWheel) && weather.wetness < 0.35f && c.surface == SurfaceType.ASPHALT) {
+                    val smokeSz = if (lockedWheel) 0.62f else 0.54f
+                    if (c.lockupFront) {
+                        val fx = c.x + sinH * 1.65f; val fz = c.z + cosH * 1.65f
+                        particles.emit(ParticleKind.SMOKE, fx + cosH * 0.82f, c.y + 0.22f, fz - sinH * 0.82f, -c.vx * 0.08f, 0.55f, -c.vz * 0.08f, smokeSz, 0.56f)
+                        particles.emit(ParticleKind.SMOKE, fx - cosH * 0.82f, c.y + 0.22f, fz + sinH * 0.82f, -c.vx * 0.08f, 0.55f, -c.vz * 0.08f, smokeSz, 0.56f)
+                    } else {
+                        particles.emit(ParticleKind.SMOKE, rx + cosH * 0.85f, c.y + 0.25f, rz - sinH * 0.85f, -c.vx * 0.1f, 0.55f, -c.vz * 0.1f, smokeSz, 0.58f)
+                        particles.emit(ParticleKind.SMOKE, rx - cosH * 0.85f, c.y + 0.25f, rz + sinH * 0.85f, -c.vx * 0.1f, 0.55f, -c.vz * 0.1f, smokeSz, 0.58f)
+                    }
                 }
                 if (c.isPlayer && c.surface == SurfaceType.ASPHALT && cornerExitSlip) {
                     if (hasPrevSkid) {
-                        val a = if (heavyBraking) 0.56f else 0.44f
+                        val a = if (heavyBraking || lockedWheel) 0.58f else 0.44f
                         particles.addSkid(lastPrevX + cosH * 0.78f, c.y + 0.05f, lastPrevZ - sinH * 0.78f, rx + cosH * 0.78f, rz - sinH * 0.78f, 0.26f, a)
                         particles.addSkid(lastPrevX - cosH * 0.78f, c.y + 0.05f, lastPrevZ + sinH * 0.78f, rx - cosH * 0.78f, rz + sinH * 0.78f, 0.26f, a)
                     }
@@ -801,7 +831,7 @@ class GameEngine(
             camHeightSmoothed += (targetHeight - camHeightSmoothed) * camBlend
             val tx = px - sin(camHeading) * camDistSmoothed
             val tz = pz - cos(camHeading) * camDistSmoothed
-            val ty = py + camHeightSmoothed
+            val ty = py + camHeightSmoothed + playerCar.surfaceDisturbanceY * 0.35f
             val pSmooth = 1f - exp(-14.5f * dt)
             camX += (tx - camX) * pSmooth
             camY += (ty - camY) * pSmooth
@@ -876,6 +906,8 @@ class GameEngine(
             timeOfDay = timeOfDayPreset,
             weather = weather.snapshot(),
             assistLevel = assistLevel,
+            handlingPreset = handlingPreset,
+            steerControlMode = steerControlMode,
             autoThrottle = autoThrottle,
             tyreCompound = playerCar.tyreCompound,
             tyreWear = playerCar.tyreWear,
@@ -885,6 +917,32 @@ class GameEngine(
             boxRecommended = PitLaneSystem.isBoxRecommended(playerCar, weather),
             showPerfOverlay = showPerfOverlay,
             perf = perfMonitor.snapshot(quality),
+            telemetry = playerCar.telemetry.let { t ->
+                val radToDeg = 57.29578f
+                TelemetrySnapshot(
+                    latG = t.latG,
+                    longG = t.longG,
+                    bodySlipDeg = t.bodySlipDeg,
+                    gripUsagePct = t.gripUsagePct.toInt(),
+                    anyLocked = t.anyWheelLocked,
+                    flSlipDeg = t.wheels[0].slipAngleRad * radToDeg,
+                    frSlipDeg = t.wheels[1].slipAngleRad * radToDeg,
+                    rlSlipDeg = t.wheels[2].slipAngleRad * radToDeg,
+                    rrSlipDeg = t.wheels[3].slipAngleRad * radToDeg,
+                    flLoadKn = t.wheels[0].loadN * 0.001f,
+                    frLoadKn = t.wheels[1].loadN * 0.001f,
+                    rlLoadKn = t.wheels[2].loadN * 0.001f,
+                    rrLoadKn = t.wheels[3].loadN * 0.001f,
+                    flLatN = t.wheels[0].latForceN,
+                    frLatN = t.wheels[1].latForceN,
+                    rlLatN = t.wheels[2].latForceN,
+                    rrLatN = t.wheels[3].latForceN,
+                    flLongN = t.wheels[0].longForceN,
+                    frLongN = t.wheels[1].longForceN,
+                    rlLongN = t.wheels[2].longForceN,
+                    rrLongN = t.wheels[3].longForceN
+                )
+            },
             muted = audio.muted,
             tiltEnabled = tiltEnabled,
             isCareerRace = isCareerRace

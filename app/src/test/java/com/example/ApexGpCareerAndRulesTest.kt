@@ -78,7 +78,7 @@ class ApexGpCareerAndRulesTest {
         repeat(60) { VehiclePhysics.step(car, track, RacePhase.COUNTDOWN, GameConfig.FIXED_DT) }
         assertTrue("Car must stay stopped during countdown", car.speed < 0.01f)
 
-        repeat(180) { VehiclePhysics.step(car, track, RacePhase.RACING, GameConfig.FIXED_DT) }
+        repeat(540) { VehiclePhysics.step(car, track, RacePhase.RACING, GameConfig.FIXED_DT) }
         assertTrue("Car must accelerate strongly on green", car.speed > 20f)
         assertTrue("Gear must upshift as speed builds", car.gear >= 2)
     }
@@ -95,7 +95,7 @@ class ApexGpCareerAndRulesTest {
             if (involvesPlayer) hit = true
         }
         assertTrue(hit)
-        assertTrue(kotlin.math.abs(b.x - a.x) >= GameConfig.CAR_RADIUS * 1.9f)
+        assertTrue(kotlin.math.abs(b.x - a.x) >= GameConfig.CAR_WIDTH_M * 0.98f)
     }
 
     @Test

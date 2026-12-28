@@ -36,17 +36,23 @@ class AIDriver(private val track: TrackGenerator) {
 
         for (i in 0 until n) {
             val k = max(0.0005f, abs(track.samples[i].curvature))
-            cornerSpeeds[i] = min(GameConfig.BASE_TOP_SPEED * 0.98f, sqrt((GameConfig.BASE_LATERAL_GRIP * 1.15f) / k))
+            // Iterative solve using the exact Pacejka + downforce lateral acceleration curve (90% safety margin)
+            var vEst = GameConfig.BASE_TOP_SPEED * 0.96f
+            repeat(3) {
+                val maxLatA = com.example.game.vehicle.VehiclePhysics.maxLateralAccelAtSpeed(vEst) * 0.90f
+                vEst = min(GameConfig.BASE_TOP_SPEED * 0.97f, sqrt(maxLatA / k))
+            }
+            cornerSpeeds[i] = vEst
         }
         val segLen = track.totalLength / n
-        repeat(2) {
+        repeat(3) {
             for (i in n - 1 downTo 0) {
                 val next = cornerSpeeds[(i + 1) % n]
                 val allowed = sqrt(next * next + 2f * GameConfig.AI_BRAKE_BUDGET * segLen)
                 if (allowed < cornerSpeeds[i]) cornerSpeeds[i] = allowed
             }
         }
-        repeat(2) {
+        repeat(3) {
             for (i in 0 until n) {
                 val cur = cornerSpeeds[i]
                 val reach = sqrt(cur * cur + 2f * GameConfig.AI_ACCEL_BUDGET * segLen)

@@ -71,6 +71,7 @@ import com.example.game.GraphicsQuality
 import com.example.game.HudSnapshot
 import com.example.game.PitState
 import com.example.game.RacePhase
+import com.example.game.SteerControlMode
 import com.example.game.TyreCompound
 import com.example.game.WeatherCondition
 import com.example.game.track.TrackGenerator
@@ -98,6 +99,7 @@ fun RaceHud(
     cars: List<Vehicle>,
     onSteerLeft: (Boolean) -> Unit,
     onSteerRight: (Boolean) -> Unit,
+    onAnalogSteer: (Float, Boolean) -> Unit = { _, _ -> },
     onThrottle: (Boolean) -> Unit,
     onBrake: (Boolean) -> Unit,
     onHandbrake: (Boolean) -> Unit,
@@ -482,6 +484,7 @@ fun RaceHud(
                         style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontSize = 8.sp)
                     )
                 }
+                PhysicsDebugCard(telemetry = hud.telemetry)
             }
 
             hud.perf.suggestedLowerQuality?.let { lower ->
@@ -631,6 +634,8 @@ fun RaceHud(
                 ) {
                     Text("TILT STEER ON", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan, letterSpacing = 1.sp))
                 }
+            } else if (hud.steerControlMode == SteerControlMode.ANALOG_TOUCH) {
+                AnalogSteerPad(onAnalogSteer = onAnalogSteer)
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HoldControlButton(

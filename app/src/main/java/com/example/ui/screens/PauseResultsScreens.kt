@@ -60,6 +60,8 @@ import com.example.game.CameraMode
 import com.example.game.DriverRaceStanding
 import com.example.game.FpsLimit
 import com.example.game.GraphicsQuality
+import com.example.game.HandlingPreset
+import com.example.game.SteerControlMode
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.BgCarbon
 import com.example.ui.theme.FastestPurple
@@ -94,7 +96,11 @@ fun PauseMenu(
     onOpenPhotoMode: () -> Unit,
     fpsLimit: FpsLimit = FpsLimit.AUTO,
     batterySaverActive: Boolean = false,
-    onCycleFpsLimit: () -> Unit = {}
+    onCycleFpsLimit: () -> Unit = {},
+    handlingPreset: HandlingPreset = HandlingPreset.BALANCED,
+    steerControlMode: SteerControlMode = SteerControlMode.BUTTONS,
+    onCycleHandlingPreset: () -> Unit = {},
+    onCycleSteerControlMode: () -> Unit = {}
 ) {
     BackHandler(onBack = onResume)
     Box(
@@ -189,6 +195,10 @@ fun PauseMenu(
                         onClick = onCycleFpsLimit,
                         modifier = Modifier.weight(1f)
                     )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickTile("HANDLING", handlingPreset.label, handlingPreset != HandlingPreset.BALANCED, "pause_handling_btn", onCycleHandlingPreset, Modifier.weight(1f))
+                    QuickTile("CONTROLS", steerControlMode.label, steerControlMode == SteerControlMode.ANALOG_TOUCH, "pause_steer_mode_btn", onCycleSteerControlMode, Modifier.weight(1f))
                 }
                 if (tiltSupported) {
                     QuickTile("STEERING", if (tiltEnabled) "TILT" else "TOUCH", tiltEnabled, "pause_tilt_btn", onToggleTilt, Modifier.fillMaxWidth())

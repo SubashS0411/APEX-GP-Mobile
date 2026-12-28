@@ -378,8 +378,16 @@ class TrackGenerator(val definition: CircuitDefinition) {
         val a = abs(lateralOffset)
         if (a <= GameConfig.ROAD_HALF_WIDTH) return SurfaceType.ASPHALT
         if (a <= GameConfig.ROAD_HALF_WIDTH + GameConfig.KERB_WIDTH) return SurfaceType.KERB
-        val outerGravel = (curvature > 0.0085f && lateralOffset < 0f) || (curvature < -0.0085f && lateralOffset > 0f)
-        return if (outerGravel) SurfaceType.GRAVEL else SurfaceType.GRASS
+        if (a <= GameConfig.ROAD_HALF_WIDTH + GameConfig.KERB_WIDTH + GameConfig.RUNOFF_WIDTH) return SurfaceType.RUNOFF
+        val outerTrap = (curvature > 0.0085f && lateralOffset < 0f) || (curvature < -0.0085f && lateralOffset > 0f)
+        if (outerTrap) {
+            return if (a > GameConfig.ROAD_HALF_WIDTH + GameConfig.KERB_WIDTH + GameConfig.RUNOFF_WIDTH + 1.8f) {
+                SurfaceType.SAND
+            } else {
+                SurfaceType.GRAVEL
+            }
+        }
+        return SurfaceType.GRASS
     }
 
     fun wrapAngle(angle: Float): Float {

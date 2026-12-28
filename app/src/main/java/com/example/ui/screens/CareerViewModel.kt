@@ -24,6 +24,8 @@ import com.example.data.TeamEntity
 import com.example.game.AssistLevel
 import com.example.game.GameEngine
 import com.example.game.GraphicsQuality
+import com.example.game.HandlingPreset
+import com.example.game.SteerControlMode
 import com.example.game.TimeOfDayPreset
 import com.example.game.TyreCompound
 import com.example.game.WeatherPreset
@@ -141,6 +143,8 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
                 engine.setPerfOverlayVisible(s.showPerfOverlay)
                 engine.applyCustomLivery(s.customPrimaryArgb, s.customSecondaryArgb, s.customHelmetArgb)
                 engine.applyFpsLimit(s.fpsLimit)
+                engine.applyHandlingPreset(s.handlingPreset)
+                engine.applySteerControlMode(s.steerControlMode)
             }
         }
         // Async background worker pre-warming procedural textures with live progress (<5s target)
@@ -386,6 +390,26 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     fun setAssistLevel(level: AssistLevel) {
         engine.applyAssistLevel(level)
         viewModelScope.launch { settingsStore.setAssistLevel(level) }
+    }
+
+    fun setHandlingPreset(preset: HandlingPreset) {
+        engine.applyHandlingPreset(preset)
+        viewModelScope.launch { settingsStore.setHandlingPreset(preset) }
+    }
+
+    fun cycleHandlingPreset() {
+        val all = HandlingPreset.entries
+        setHandlingPreset(all[(engine.handlingPreset.ordinal + 1) % all.size])
+    }
+
+    fun setSteerControlMode(mode: SteerControlMode) {
+        engine.applySteerControlMode(mode)
+        viewModelScope.launch { settingsStore.setSteerControlMode(mode) }
+    }
+
+    fun cycleSteerControlMode() {
+        val all = SteerControlMode.entries
+        setSteerControlMode(all[(engine.steerControlMode.ordinal + 1) % all.size])
     }
 
     fun toggleAutoThrottle() {

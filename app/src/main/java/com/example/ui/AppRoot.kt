@@ -341,6 +341,10 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                     steerRightHeld = if (held) 1L else 0L
                     vm.engine.touchSteer = (steerRightHeld - steerLeftHeld).toFloat()
                 },
+                onAnalogSteer = { value, active ->
+                    vm.engine.touchSteer = value
+                    vm.engine.touchSteerAnalog = active
+                },
                 onThrottle = { held -> vm.engine.touchThrottle = if (held) 1f else 0f },
                 onBrake = { held -> vm.engine.touchBrake = if (held) 1f else 0f },
                 onHandbrake = { held -> vm.engine.touchHandbrake = held },
@@ -387,7 +391,11 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 },
                 fpsLimit = hud.perf.fpsLimit,
                 batterySaverActive = hud.perf.batterySaverActive,
-                onCycleFpsLimit = { vm.cycleFpsLimit() }
+                onCycleFpsLimit = { vm.cycleFpsLimit() },
+                handlingPreset = hud.handlingPreset,
+                steerControlMode = hud.steerControlMode,
+                onCycleHandlingPreset = { vm.cycleHandlingPreset() },
+                onCycleSteerControlMode = { vm.cycleSteerControlMode() }
             )
 
             AppScreen.RESULTS -> ResultsScreen(

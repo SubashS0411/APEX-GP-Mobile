@@ -9,6 +9,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.AssistLevel
 import com.example.game.FpsLimit
 import com.example.game.GraphicsQuality
+import com.example.game.HandlingPreset
+import com.example.game.SteerControlMode
 import com.example.game.TimeOfDayPreset
 import com.example.game.WeatherPreset
 import kotlinx.coroutines.flow.Flow
@@ -27,7 +29,9 @@ data class AppSettings(
     val customPrimaryArgb: Long = 0L,
     val customSecondaryArgb: Long = 0L,
     val customHelmetArgb: Long = 0L,
-    val fpsLimit: FpsLimit = FpsLimit.AUTO
+    val fpsLimit: FpsLimit = FpsLimit.AUTO,
+    val handlingPreset: HandlingPreset = HandlingPreset.BALANCED,
+    val steerControlMode: SteerControlMode = SteerControlMode.BUTTONS
 )
 
 /**
@@ -47,6 +51,8 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_SECONDARY = longPreferencesKey("custom_livery_secondary")
         val CUSTOM_HELMET = longPreferencesKey("custom_livery_helmet")
         val FPS_LIMIT = stringPreferencesKey("fps_limit")
+        val HANDLING_PRESET = stringPreferencesKey("handling_preset")
+        val STEER_MODE = stringPreferencesKey("steer_control_mode")
     }
 
     val settingsFlow: Flow<AppSettings> = context.apexSettingsDataStore.data.map { prefs ->
@@ -60,6 +66,8 @@ class SettingsStore(private val context: Context) {
         val secondary = prefs[Keys.CUSTOM_SECONDARY] ?: 0L
         val helmet = prefs[Keys.CUSTOM_HELMET] ?: 0L
         val fpsLim = prefs[Keys.FPS_LIMIT]?.let { name -> FpsLimit.entries.firstOrNull { it.name == name } } ?: FpsLimit.AUTO
+        val handling = prefs[Keys.HANDLING_PRESET]?.let { name -> HandlingPreset.entries.firstOrNull { it.name == name } } ?: HandlingPreset.BALANCED
+        val steerMode = prefs[Keys.STEER_MODE]?.let { name -> SteerControlMode.entries.firstOrNull { it.name == name } } ?: SteerControlMode.BUTTONS
         AppSettings(
             quality = q,
             timeOfDay = tod,
@@ -70,7 +78,9 @@ class SettingsStore(private val context: Context) {
             customPrimaryArgb = primary,
             customSecondaryArgb = secondary,
             customHelmetArgb = helmet,
-            fpsLimit = fpsLim
+            fpsLimit = fpsLim,
+            handlingPreset = handling,
+            steerControlMode = steerMode
         )
     }
 
@@ -111,5 +121,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setFpsLimit(limit: FpsLimit) {
         context.apexSettingsDataStore.edit { it[Keys.FPS_LIMIT] = limit.name }
+    }
+
+    suspend fun setHandlingPreset(preset: HandlingPreset) {
+        context.apexSettingsDataStore.edit { it[Keys.HANDLING_PRESET] = preset.name }
+    }
+
+    suspend fun setSteerControlMode(mode: SteerControlMode) {
+        context.apexSettingsDataStore.edit { it[Keys.STEER_MODE] = mode.name }
     }
 }

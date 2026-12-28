@@ -49,6 +49,15 @@ class Vehicle(
     var wheelSpin = 0f
     var bodyPitch = 0f
     var bodyRoll = 0f
+    var steerSmoothed = 0f
+    var shiftCooldownSec = 0f
+    var slipstreamActive = false
+    var lockupFront = false
+    var lockupRear = false
+    var surfaceDisturbanceY = 0f
+    var lastLongAccel = 0f
+    var lastLatAccel = 0f
+    val telemetry = com.example.game.PhysicsTelemetry()
 
     // Track progress & race timing
     var trackIndex = 0
