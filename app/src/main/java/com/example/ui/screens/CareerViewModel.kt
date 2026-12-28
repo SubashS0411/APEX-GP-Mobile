@@ -3,9 +3,11 @@ package com.example.ui.screens
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.game.AppScreen
+import com.example.game.FpsLimit
 import com.example.game.CareerTab
 import com.example.career.CareerLogic
 import com.example.career.NegotiationOutcome
@@ -29,7 +31,10 @@ import com.example.game.effects.Audio
 import com.example.game.effects.Haptics
 import com.example.game.input.TiltSteering
 import com.example.game.track.CircuitLibrary
+import com.example.ui.render.CarTextureAtlas
 import com.example.ui.render.DeviceTierDetector
+import com.example.ui.render.TrackTextureCache
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,6 +42,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class CareerViewModel(application: Application) : AndroidViewModel(application) {
     private val db = CareerDatabase.getInstance(application)
@@ -84,8 +91,12 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     private val _photoMode = MutableStateFlow(false)
     val photoMode: StateFlow<Boolean> = _photoMode.asStateFlow()
 
+    private val _replayMode = MutableStateFlow(false)
+    val replayMode: StateFlow<Boolean> = _replayMode.asStateFlow()
+
     private var activeCircuitId: String = CircuitLibrary.byRound(1).id
     private var photoReturnScreen: AppScreen = AppScreen.RACING
+    private var replayReturnScreen: AppScreen = AppScreen.RESULTS
     private var showroomReturnScreen: AppScreen = AppScreen.INTRO
     private var manualQualityOverride: Boolean = false
 
@@ -93,6 +104,9 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
         audio.start()
         engine.onPlayerFinished = { orderIds, playerTotalSec, playerBestLap, fastestHolderId ->
             handleRaceFinished(orderIds, playerTotalSec, playerBestLap, fastestHolderId)
+        }
+        engine.onThermalStepDown = { lower ->
+            flashToast("Thermal governor stepped quality to ${lower.label}")
         }
         // Auto-detect device hardware tier on launch using total RAM + CPU cores + bounded <1s math micro-benchmark
         val am = application.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -106,8 +120,14 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
         val detected = DeviceTierDetector.detect(totalRamMb)
         engine.perfMonitor.autoDetectedQuality = detected.recommendedQuality
         engine.applyQuality(detected.recommendedQuality)
+        refreshBatterySaver()
 
-        // Hydrate saved GraphicsQuality (only if user previously picked one), TimeOfDayPreset, WeatherPreset, Assists, Auto-Throttle & Perf overlay
+        // Configure persistent disk cache (native IndexedDB equivalent) for fast warm launches
+        val texCacheDir = File(application.cacheDir, "apex_tex_cache")
+        CarTextureAtlas.setCacheDir(texCacheDir)
+        TrackTextureCache.setCacheDir(texCacheDir)
+
+        // Hydrate saved settings
         viewModelScope.launch {
             manualQualityOverride = settingsStore.hasSavedQuality()
             settingsStore.settingsFlow.collect { s ->
@@ -120,16 +140,40 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
                 engine.applyAutoThrottle(s.autoThrottle)
                 engine.setPerfOverlayVisible(s.showPerfOverlay)
                 engine.applyCustomLivery(s.customPrimaryArgb, s.customSecondaryArgb, s.customHelmetArgb)
+                engine.applyFpsLimit(s.fpsLimit)
             }
         }
-        // Progressive loading screen for procedural assets
+        // Async background worker pre-warming procedural textures with live progress (<5s target)
         viewModelScope.launch {
-            for (i in 1..10) {
-                _loadingProgress.value = i / 10f
-                delay(70)
+            _loadingProgress.value = 0.12f
+            val targetTier = engine.quality
+            withContext(Dispatchers.Default) {
+                CarTextureAtlas.prewarmAll(targetTier) { p ->
+                    _loadingProgress.value = 0.12f + p * 0.56f
+                }
+                TrackTextureCache.prewarmAll(targetTier)
             }
+            _loadingProgress.value = 0.88f
+            delay(90)
+            _loadingProgress.value = 1.0f
+            delay(60)
             _screen.value = AppScreen.INTRO
         }
+    }
+
+    fun refreshBatterySaver() {
+        val pm = getApplication<Application>().getSystemService(Context.POWER_SERVICE) as? PowerManager
+        engine.applyBatterySaver(pm?.isPowerSaveMode == true)
+    }
+
+    fun setFpsLimit(limit: FpsLimit) {
+        engine.applyFpsLimit(limit)
+        viewModelScope.launch { settingsStore.setFpsLimit(limit) }
+    }
+
+    fun cycleFpsLimit() {
+        val all = FpsLimit.entries
+        setFpsLimit(all[(engine.perfMonitor.fpsLimit.ordinal + 1) % all.size])
     }
 
     fun selectTab(tab: CareerTab) { _careerTab.value = tab }
@@ -231,6 +275,8 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun restartCurrentRace() {
         _photoMode.value = false
+        engine.replay.stopPlayback()
+        _replayMode.value = false
         if (engine.isCareerRace) launchCareerRace(profile.value?.currentRound)
         else launchQuickRace(activeCircuitId)
     }
@@ -270,6 +316,39 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
             if (engine.tiltEnabled && tiltSteering.isSupported) tiltSteering.start()
         }
         _screen.value = photoReturnScreen
+    }
+
+    fun enterReplay() {
+        if (engine.replay.startPlayback()) {
+            replayReturnScreen = _screen.value
+            _photoMode.value = false
+            engine.paused = false
+            tiltSteering.stop()
+            _replayMode.value = true
+        }
+    }
+
+    fun exitReplay() {
+        if (!_replayMode.value) return
+        engine.replay.stopPlayback()
+        _replayMode.value = false
+        _screen.value = replayReturnScreen
+    }
+
+    fun toggleReplayPause() {
+        engine.replay.playbackPaused = !engine.replay.playbackPaused
+    }
+
+    fun cycleReplaySpeed() {
+        engine.replay.cycleSpeed()
+    }
+
+    fun cycleReplayCamStyle() {
+        engine.replay.cycleCamStyle()
+    }
+
+    fun seekReplay(progress: Float) {
+        engine.replay.seek(progress)
     }
 
     fun toggleTilt() {

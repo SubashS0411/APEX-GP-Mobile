@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.AssistLevel
+import com.example.game.FpsLimit
 import com.example.game.GraphicsQuality
 import com.example.game.TimeOfDayPreset
 import com.example.game.WeatherPreset
@@ -25,7 +26,8 @@ data class AppSettings(
     val showPerfOverlay: Boolean = false,
     val customPrimaryArgb: Long = 0L,
     val customSecondaryArgb: Long = 0L,
-    val customHelmetArgb: Long = 0L
+    val customHelmetArgb: Long = 0L,
+    val fpsLimit: FpsLimit = FpsLimit.AUTO
 )
 
 /**
@@ -44,6 +46,7 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_PRIMARY = longPreferencesKey("custom_livery_primary")
         val CUSTOM_SECONDARY = longPreferencesKey("custom_livery_secondary")
         val CUSTOM_HELMET = longPreferencesKey("custom_livery_helmet")
+        val FPS_LIMIT = stringPreferencesKey("fps_limit")
     }
 
     val settingsFlow: Flow<AppSettings> = context.apexSettingsDataStore.data.map { prefs ->
@@ -56,6 +59,7 @@ class SettingsStore(private val context: Context) {
         val primary = prefs[Keys.CUSTOM_PRIMARY] ?: 0L
         val secondary = prefs[Keys.CUSTOM_SECONDARY] ?: 0L
         val helmet = prefs[Keys.CUSTOM_HELMET] ?: 0L
+        val fpsLim = prefs[Keys.FPS_LIMIT]?.let { name -> FpsLimit.entries.firstOrNull { it.name == name } } ?: FpsLimit.AUTO
         AppSettings(
             quality = q,
             timeOfDay = tod,
@@ -65,7 +69,8 @@ class SettingsStore(private val context: Context) {
             showPerfOverlay = perf,
             customPrimaryArgb = primary,
             customSecondaryArgb = secondary,
-            customHelmetArgb = helmet
+            customHelmetArgb = helmet,
+            fpsLimit = fpsLim
         )
     }
 
@@ -102,5 +107,9 @@ class SettingsStore(private val context: Context) {
             it[Keys.CUSTOM_SECONDARY] = secondaryArgb
             it[Keys.CUSTOM_HELMET] = helmetArgb
         }
+    }
+
+    suspend fun setFpsLimit(limit: FpsLimit) {
+        context.apexSettingsDataStore.edit { it[Keys.FPS_LIMIT] = limit.name }
     }
 }

@@ -38,6 +38,9 @@ class GameEngine(
     val particles = Particles()
     val perfMonitor = PerfMonitor()
     val weather = WeatherSystem()
+    val replay = ReplayRecorder()
+    private val replayCamBuf = FloatArray(4)
+    private var replayTimeSec = 0f
 
     val cars = ArrayList<Vehicle>(4)
     lateinit var playerCar: Vehicle
@@ -70,6 +73,11 @@ class GameEngine(
     var camHeading = 0f; var camShake = 0f; var alpha = 1f
     var impactFlash = 0f
         private set
+    var cinematicFovPunch = 0f
+        private set
+    private var camDistSmoothed = 10.8f
+    private var camHeightSmoothed = 3.95f
+    private var finishSlowMoTimer = 0f
     var camTrackIndex = 0
         private set
     private var flyT = 0f
@@ -121,11 +129,25 @@ class GameEngine(
         )
     }
 
+    var onThermalStepDown: ((GraphicsQuality) -> Unit)? = null
+
     fun applyQuality(newQuality: GraphicsQuality) {
         quality = newQuality
         particles.applyBudget(newQuality.maxParticles, newQuality.maxSkids)
         perfMonitor.onQualityChanged(newQuality)
         pushHud()
+    }
+
+    fun applyFpsLimit(limit: FpsLimit) {
+        perfMonitor.fpsLimit = limit
+        pushHud()
+    }
+
+    fun applyBatterySaver(active: Boolean) {
+        if (perfMonitor.batterySaverActive != active) {
+            perfMonitor.batterySaverActive = active
+            pushHud()
+        }
     }
 
     fun applyTimeOfDay(preset: TimeOfDayPreset) {
@@ -208,6 +230,12 @@ class GameEngine(
         particleAccum = 0f
         camShake = 0f
         impactFlash = 0f
+        cinematicFovPunch = 0f
+        finishSlowMoTimer = 0f
+        camDistSmoothed = 10.8f
+        camHeightSmoothed = 3.95f
+        replay.clear()
+        replayTimeSec = 0f
         orbitAngle = 0f
         flyT = 0f
         fastestLapHolderId = ""
@@ -335,7 +363,8 @@ class GameEngine(
     }
 
     fun cycleCamera(): CameraMode {
-        cameraMode = if (cameraMode == CameraMode.CHASE) CameraMode.COCKPIT else CameraMode.CHASE
+        val all = CameraMode.entries
+        cameraMode = all[(cameraMode.ordinal + 1) % all.size]
         pushHud(); return cameraMode
     }
 
@@ -369,10 +398,28 @@ class GameEngine(
     }
 
     fun frameStep(rawDt: Float) {
+        if (replay.playbackActive) {
+            val dt = rawDt.coerceIn(0.001f, GameConfig.MAX_FRAME_DT)
+            replayTimeSec += dt * replay.playbackSpeed
+            replay.stepPlayback(dt, cars)
+            replay.computeCamera(playerCar, replayTimeSec, replayCamBuf)
+            camX = replayCamBuf[0]; camY = replayCamBuf[1]; camZ = replayCamBuf[2]; camHeading = replayCamBuf[3]
+            camTrackIndex = track.getTrackInfo(camX, camZ, camTrackIndex).index
+            camShake = 0f
+            return
+        }
         if (paused) { audio.active = false; return }
-        val dt = rawDt.coerceIn(0.001f, GameConfig.MAX_FRAME_DT)
+        val baseDt = rawDt.coerceIn(0.001f, GameConfig.MAX_FRAME_DT)
+        val dt = if (finishSlowMoTimer > 0f) {
+            finishSlowMoTimer = (finishSlowMoTimer - baseDt).coerceAtLeast(0f)
+            baseDt * 0.42f
+        } else baseDt
 
         perfMonitor.recordFrame(rawDt, quality, !demoMode && phase != RacePhase.FINISHED)
+        perfMonitor.consumeThermalStepDown(quality)?.let { lower ->
+            applyQuality(lower)
+            onThermalStepDown?.invoke(lower)
+        }
         perfMonitor.activeParticles = particles.activeCount
 
         accumulator += dt
@@ -409,6 +456,13 @@ class GameEngine(
         if (impactFlash > 0f) {
             impactFlash = (impactFlash - dt * 3.8f).coerceAtLeast(0f)
         }
+        if (cinematicFovPunch > 0f) {
+            cinematicFovPunch = (cinematicFovPunch - dt * 2.2f).coerceAtLeast(0f)
+        }
+
+        if (!demoMode && (phase == RacePhase.GO || phase == RacePhase.RACING)) {
+            replay.maybeRecord(dt, raceTimeSec, cars)
+        }
 
         if (bannerTimer > 0f) {
             bannerTimer -= dt
@@ -436,6 +490,8 @@ class GameEngine(
                         phase = RacePhase.GO
                         countdownLights = -1
                         phaseTimer = 0f
+                        cinematicFovPunch = 1.0f
+                        camShake = max(camShake, 0.42f)
                         audio.playGoBeep()
                     }
                 }
@@ -525,6 +581,7 @@ class GameEngine(
                         car.finishTimeSec = raceTimeSec
                         if (car.isPlayer) {
                             phase = RacePhase.FINISHED
+                            finishSlowMoTimer = 2.2f
                             val sorted = sortedCars()
                             onPlayerFinished?.invoke(
                                 sorted.map { it.id },
@@ -639,15 +696,16 @@ class GameEngine(
 
     private fun updateCamera(dt: Float) {
         if (demoMode) {
-            // Smooth cinematic fly-through along circuit spline
-            flyT = (flyT + dt * 0.013f) % 1f
+            // Sweeping drone-style spline flyover for cinematic intro & menu backdrop
+            flyT = (flyT + dt * 0.011f) % 1f
             val idx = (flyT * track.samples.size).toInt().coerceIn(0, track.samples.size - 1)
             val sp = track.samples[idx]
-            val side = sin(flyT * 12.56637f) * 6.2f
-            camX = sp.x + sp.nx * side - sp.tx * 24f
-            camY = sp.y + 11.2f
-            camZ = sp.z + sp.nz * side - sp.tz * 24f
-            camHeading = sp.heading
+            val side = sin(flyT * 12.56637f) * 8.4f
+            val altWave = sin(flyT * 18.8495f) * 2.6f
+            camX = sp.x + sp.nx * side - sp.tx * 26f
+            camY = sp.y + 10.2f + altWave
+            camZ = sp.z + sp.nz * side - sp.tz * 26f
+            camHeading = track.wrapAngle(sp.heading - side * 0.025f)
             camTrackIndex = idx
             camShake = 0f
             return
@@ -659,14 +717,55 @@ class GameEngine(
         val ph = playerCar.interpHeading(alpha)
 
         if (phase == RacePhase.FINISHED) {
-            // Smooth cooldown orbit camera
-            orbitAngle += dt * 0.45f
-            camX = px + sin(orbitAngle) * 12.5f
-            camY = py + 4.8f
-            camZ = pz + cos(orbitAngle) * 12.5f
+            // Smooth chequered-flag celebration orbit camera
+            orbitAngle += dt * 0.48f
+            val rad = 11.8f + sin(orbitAngle * 0.7f) * 1.6f
+            camX = px + sin(orbitAngle) * rad
+            camY = py + 4.4f + sin(orbitAngle * 0.9f) * 0.7f
+            camZ = pz + cos(orbitAngle) * rad
             camHeading = atan2(px - camX, pz - camZ)
             camTrackIndex = playerCar.trackIndex
             camShake = 0f
+            return
+        }
+
+        // Pre-race cinematic grid sequence during countdown lights:
+        // Lights 0..1: Low front-wing hero sweep · Light 2: Tight helmet/halo close-up · Lights 3..5: Blend behind to chase
+        if (phase == RacePhase.COUNTDOWN) {
+            val sh = sin(ph); val ch = cos(ph)
+            val tx: Float; val ty: Float; val tz: Float; val th: Float
+            when {
+                countdownLights <= 1 -> {
+                    val sweep = (phaseTimer / 1.56f).coerceIn(0f, 1f)
+                    val angle = -0.65f + sweep * 1.3f
+                    val dist = 6.2f
+                    tx = px + sin(ph + angle) * dist
+                    tz = pz + cos(ph + angle) * dist
+                    ty = py + 1.65f
+                    th = atan2(px - tx, pz - tz)
+                }
+                countdownLights == 2 -> {
+                    // Tight helmet & halo cockpit angle
+                    tx = px + ch * 2.8f + sh * 1.1f
+                    tz = pz - sh * 2.8f + ch * 1.1f
+                    ty = py + 1.85f
+                    th = atan2(px - tx, pz - tz)
+                }
+                else -> {
+                    // Smooth blend back behind car framing start lights & rival grid
+                    tx = px - sh * 10.6f
+                    tz = pz - ch * 10.6f
+                    ty = py + 3.65f
+                    th = ph
+                }
+            }
+            val cSmooth = 1f - exp(-5.8f * dt)
+            camX += (tx - camX) * cSmooth
+            camY += (ty - camY) * cSmooth
+            camZ += (tz - camZ) * cSmooth
+            val dH = track.wrapAngle(th - camHeading)
+            camHeading = track.wrapAngle(camHeading + dH * cSmooth)
+            camTrackIndex = playerCar.trackIndex
             return
         }
 
@@ -675,17 +774,34 @@ class GameEngine(
         val dH = track.wrapAngle(ph - camHeading)
         camHeading = track.wrapAngle(camHeading + dH * hSmooth)
 
-        val boostPull = if (playerCar.boosting && cameraMode == CameraMode.CHASE) 0.85f else 0f
-        val boostDrop = if (playerCar.boosting && cameraMode == CameraMode.CHASE) 0.30f else 0f
-        val dist = if (cameraMode == CameraMode.CHASE) 10.8f + (playerCar.speed / 95f) * 1.45f + boostPull else -0.35f
-        val height = if (cameraMode == CameraMode.CHASE) 3.95f - boostDrop else 1.28f
-        val tx = px - sin(camHeading) * dist
-        val tz = pz - cos(camHeading) * dist
-        val ty = py + height
+        val boostPull = if (playerCar.boosting && (cameraMode == CameraMode.CHASE || cameraMode == CameraMode.HIGH_CHASE)) 0.85f else 0f
+        val boostDrop = if (playerCar.boosting && (cameraMode == CameraMode.CHASE || cameraMode == CameraMode.HIGH_CHASE)) 0.30f else 0f
+        val targetDist = when (cameraMode) {
+            CameraMode.CHASE -> 10.8f + (playerCar.speed / 95f) * 1.45f + boostPull
+            CameraMode.HIGH_CHASE -> 14.2f + (playerCar.speed / 95f) * 1.8f + boostPull
+            CameraMode.TV_POD -> 1.85f
+            CameraMode.COCKPIT -> -0.35f
+        }
+        val targetHeight = when (cameraMode) {
+            CameraMode.CHASE -> 3.95f - boostDrop
+            CameraMode.HIGH_CHASE -> 6.85f - boostDrop * 0.6f
+            CameraMode.TV_POD -> 1.98f
+            CameraMode.COCKPIT -> 1.28f
+        }
 
         if (cameraMode == CameraMode.COCKPIT) {
-            camX = tx; camY = ty; camZ = tz; camHeading = ph
+            camDistSmoothed = targetDist; camHeightSmoothed = targetHeight
+            camX = px - sin(ph) * targetDist
+            camZ = pz - cos(ph) * targetDist
+            camY = py + targetHeight
+            camHeading = ph
         } else {
+            val camBlend = 1f - exp(-9.5f * dt)
+            camDistSmoothed += (targetDist - camDistSmoothed) * camBlend
+            camHeightSmoothed += (targetHeight - camHeightSmoothed) * camBlend
+            val tx = px - sin(camHeading) * camDistSmoothed
+            val tz = pz - cos(camHeading) * camDistSmoothed
+            val ty = py + camHeightSmoothed
             val pSmooth = 1f - exp(-14.5f * dt)
             camX += (tx - camX) * pSmooth
             camY += (ty - camY) * pSmooth

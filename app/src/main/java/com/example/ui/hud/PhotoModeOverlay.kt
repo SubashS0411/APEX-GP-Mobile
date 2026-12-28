@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,7 +58,9 @@ fun PhotoModeOverlay(
     onResetView: () -> Unit,
     onCycleTimeOfDay: () -> Unit,
     onCycleQuality: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    saveStatus: String? = null,
+    onSaveSnapshot: () -> Unit = {}
 ) {
     BackHandler(onBack = onExit)
 
@@ -95,6 +98,27 @@ fun PhotoModeOverlay(
             )
         }
 
+        saveStatus?.let { status ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .testTag("photo_save_status")
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PanelGlass)
+                    .border(0.75.dp, AccentCyan.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                )
+            }
+        }
+
         // Bottom sleek comparison & camera controls (48dp min touch targets)
         Row(
             modifier = Modifier
@@ -126,6 +150,28 @@ fun PhotoModeOverlay(
             }
             PhotoChipBtn(label = timeOfDay.label, tag = "photo_tod_btn", onClick = onCycleTimeOfDay)
             PhotoChipBtn(label = quality.label, tag = "photo_tier_btn", onClick = onCycleQuality)
+            Row(
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("photo_save_btn")
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AccentCyan.copy(alpha = 0.2f))
+                    .border(0.75.dp, AccentCyan, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onSaveSnapshot)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Filled.Share, contentDescription = "Save snapshot", tint = AccentCyan, modifier = Modifier.size(16.dp))
+                Text(
+                    "SAVE",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                )
+            }
             Row(
                 modifier = Modifier
                     .height(48.dp)

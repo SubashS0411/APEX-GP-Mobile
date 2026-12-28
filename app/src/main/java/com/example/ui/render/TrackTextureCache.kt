@@ -1,11 +1,15 @@
 package com.example.ui.render
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
+import com.example.game.GraphicsQuality
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Procedural cached trackside CanvasTexture generator (Phase 4):
@@ -24,8 +28,46 @@ object TrackTextureCache {
         "VOLTIX"
     )
 
+    private var cacheDir: File? = null
+    private var qualityScale: Float = 1.0f
+    private var activeScaleTag: String = "h"
     private val billboardBitmaps = HashMap<Int, Bitmap>(6)
     private var ledBannerBitmap: Bitmap? = null
+
+    fun setCacheDir(dir: File?) {
+        cacheDir = dir?.apply { if (!exists()) mkdirs() }
+    }
+
+    fun applyQuality(quality: GraphicsQuality) {
+        val targetScale = when (quality) {
+            GraphicsQuality.LOW -> 0.50f
+            GraphicsQuality.MEDIUM -> 0.75f
+            GraphicsQuality.HIGH, GraphicsQuality.ULTRA -> 1.0f
+        }
+        val tag = when (quality) {
+            GraphicsQuality.LOW -> "l"
+            GraphicsQuality.MEDIUM -> "m"
+            GraphicsQuality.HIGH, GraphicsQuality.ULTRA -> "h"
+        }
+        if (targetScale != qualityScale) {
+            qualityScale = targetScale
+            activeScaleTag = tag
+            dispose()
+        }
+    }
+
+    fun prewarmAll(quality: GraphicsQuality) {
+        applyQuality(quality)
+        val defaultAccents = longArrayOf(0xFFE11D2EL, 0xFF00D2E6L, 0xFFF59E0BL, 0xFF22C55EL, 0xFF6366F1L, 0xFFEC4899L)
+        for (i in fictionalSponsors.indices) {
+            getBillboardBitmap(i, defaultAccents[i % defaultAccents.size])
+        }
+        getLedBannerBitmap()
+    }
+
+    fun trimMemory() {
+        dispose()
+    }
 
     val memoryBytes: Long
         get() {
@@ -46,7 +88,14 @@ object TrackTextureCache {
         val key = (((index % fictionalSponsors.size) + fictionalSponsors.size) % fictionalSponsors.size)
         billboardBitmaps[key]?.let { if (!it.isRecycled) return it }
         return try {
-            val w = 512; val h = 128
+            val w = (512 * qualityScale).toInt().coerceAtLeast(128)
+            val h = (128 * qualityScale).toInt().coerceAtLeast(32)
+            val file = cacheDir?.let { File(it, "billboard_${key}_$activeScaleTag.png") }
+            val cached = if (file != null && file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+            if (cached != null) {
+                billboardBitmaps[key] = cached
+                return cached
+            }
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val col = accentArgb.toInt()
@@ -63,10 +112,11 @@ object TrackTextureCache {
             val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = contrastColor(col)
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
-                textSize = 54f
+                textSize = 54f * qualityScale
                 textAlign = Paint.Align.CENTER
             }
             c.drawText(sponsorName(key), w * 0.5f, h * 0.68f, txt)
+            if (file != null) saveBitmapQuietly(bmp, file)
             billboardBitmaps[key] = bmp
             bmp
         } catch (_: Throwable) {
@@ -77,24 +127,43 @@ object TrackTextureCache {
     fun getLedBannerBitmap(): Bitmap? {
         ledBannerBitmap?.let { if (!it.isRecycled) return it }
         return try {
-            val w = 512; val h = 96
+            val w = (512 * qualityScale).toInt().coerceAtLeast(128)
+            val h = (96 * qualityScale).toInt().coerceAtLeast(24)
+            val file = cacheDir?.let { File(it, "led_banner_$activeScaleTag.png") }
+            val cached = if (file != null && file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+            if (cached != null) {
+                ledBannerBitmap = cached
+                return cached
+            }
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             c.drawColor(0xFF0A101B.toInt())
             val stripe = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF00E5FF.toInt() }
-            c.drawRect(0f, 0f, w.toFloat(), 10f, stripe)
-            c.drawRect(0f, h - 10f, w.toFloat(), h.toFloat(), stripe)
+            val sH = (10f * qualityScale).coerceAtLeast(3f)
+            c.drawRect(0f, 0f, w.toFloat(), sH, stripe)
+            c.drawRect(0f, h - sH, w.toFloat(), h.toFloat(), stripe)
             val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xFFFFFFFF.toInt()
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                textSize = 40f
+                textSize = 40f * qualityScale
                 textAlign = Paint.Align.CENTER
             }
             c.drawText("APEX GP · LIVE", w * 0.5f, h * 0.63f, txt)
+            if (file != null) saveBitmapQuietly(bmp, file)
             ledBannerBitmap = bmp
             bmp
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun saveBitmapQuietly(bmp: Bitmap, file: File) {
+        try {
+            FileOutputStream(file).use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+            }
+        } catch (_: Throwable) {
+            // Opportunistic disk cache
         }
     }
 

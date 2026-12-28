@@ -20,9 +20,18 @@ class PerfMonitor {
     var textureMemoryBytes: Long = 0L
     var envMapSize: Int = 256
     var autoDetectedQuality: GraphicsQuality? = null
+    var fpsLimit: FpsLimit = FpsLimit.AUTO
+    var batterySaverActive: Boolean = false
+    var thermalStepDownTriggered: Boolean = false
+        private set
+
+    val effectiveFpsCap: Int
+        get() = if (batterySaverActive || fpsLimit == FpsLimit.CAP_30) 30 else 60
 
     private var scaleAdjustAccum = 0f
     private var lowFpsDurationSec = 0f
+    private var thermalLowFpsSec = 0f
+    private var thermalCooldownSec = 0f
     private var dismissedForQuality: GraphicsQuality? = null
 
     fun recordFrame(dt: Float, currentQuality: GraphicsQuality, isRacing: Boolean) {
@@ -60,6 +69,30 @@ class PerfMonitor {
         } else {
             lowFpsDurationSec = 0f
         }
+
+        // Thermal governor: sustained very low FPS triggers automatic step-down with cooldown
+        if (thermalCooldownSec > 0f) {
+            thermalCooldownSec = (thermalCooldownSec - dt).coerceAtLeast(0f)
+            thermalLowFpsSec = 0f
+        } else if (isRacing && currentQuality.lowerTier() != null && !batterySaverActive) {
+            if (currentFps < THERMAL_LOW_FPS) {
+                thermalLowFpsSec += dt
+            } else {
+                thermalLowFpsSec = (thermalLowFpsSec - dt * 0.4f).coerceAtLeast(0f)
+            }
+        } else {
+            thermalLowFpsSec = 0f
+        }
+    }
+
+    /** Returns a lower tier once if sustained low FPS crosses the thermal threshold. */
+    fun consumeThermalStepDown(currentQuality: GraphicsQuality): GraphicsQuality? {
+        if (thermalLowFpsSec < THERMAL_TRIGGER_SEC) return null
+        val lower = currentQuality.lowerTier() ?: return null
+        thermalLowFpsSec = 0f
+        thermalCooldownSec = THERMAL_COOLDOWN_SEC
+        thermalStepDownTriggered = true
+        return lower
     }
 
     fun suggestedLowerQuality(currentQuality: GraphicsQuality): GraphicsQuality? {
@@ -90,6 +123,9 @@ class PerfMonitor {
         dynamicScale = 1.0f
         scaleAdjustAccum = 0f
         lowFpsDurationSec = 0f
+        thermalLowFpsSec = 0f
+        thermalCooldownSec = 0f
+        thermalStepDownTriggered = false
     }
 
     fun snapshot(currentQuality: GraphicsQuality): PerfSnapshot = PerfSnapshot(
@@ -101,12 +137,19 @@ class PerfMonitor {
         textureMemoryBytes = textureMemoryBytes,
         envMapSize = envMapSize,
         autoDetectedQuality = autoDetectedQuality,
-        suggestedLowerQuality = suggestedLowerQuality(currentQuality)
+        suggestedLowerQuality = suggestedLowerQuality(currentQuality),
+        effectiveFpsCap = effectiveFpsCap,
+        batterySaverActive = batterySaverActive,
+        thermalStepDown = thermalStepDownTriggered,
+        fpsLimit = fpsLimit
     )
 
     companion object {
         const val LOW_FPS_THRESHOLD = 40
         const val LOW_FPS_TRIGGER_SEC = 5.0f
+        const val THERMAL_LOW_FPS = 26
+        const val THERMAL_TRIGGER_SEC = 7.0f
+        const val THERMAL_COOLDOWN_SEC = 15.0f
         const val MIN_DYNAMIC_SCALE = 0.60f
         const val MAX_DYNAMIC_SCALE = 1.00f
         const val SCALE_STEP = 0.08f

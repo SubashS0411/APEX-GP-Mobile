@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,7 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -29,18 +35,30 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.career.WeekendPayout
 import com.example.game.AssistLevel
 import com.example.game.CameraMode
 import com.example.game.DriverRaceStanding
+import com.example.game.FpsLimit
 import com.example.game.GraphicsQuality
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.BgCarbon
@@ -73,7 +91,10 @@ fun PauseMenu(
     onToggleMute: () -> Unit,
     onTogglePerfOverlay: () -> Unit,
     onToggleTilt: () -> Unit,
-    onOpenPhotoMode: () -> Unit
+    onOpenPhotoMode: () -> Unit,
+    fpsLimit: FpsLimit = FpsLimit.AUTO,
+    batterySaverActive: Boolean = false,
+    onCycleFpsLimit: () -> Unit = {}
 ) {
     BackHandler(onBack = onResume)
     Box(
@@ -160,9 +181,17 @@ fun PauseMenu(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickTile("PHOTO", "ORBIT", false, "pause_photo_btn", onOpenPhotoMode, Modifier.weight(1f))
-                    if (tiltSupported) {
-                        QuickTile("STEERING", if (tiltEnabled) "TILT" else "TOUCH", tiltEnabled, "pause_tilt_btn", onToggleTilt, Modifier.weight(1f))
-                    }
+                    QuickTile(
+                        label = if (batterySaverActive) "BAT SAVER" else "FPS CAP",
+                        value = if (batterySaverActive) "30 CAP" else fpsLimit.label,
+                        hi = batterySaverActive || fpsLimit == FpsLimit.LOCK_60,
+                        tag = "pause_fps_btn",
+                        onClick = onCycleFpsLimit,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (tiltSupported) {
+                    QuickTile("STEERING", if (tiltEnabled) "TILT" else "TOUCH", tiltEnabled, "pause_tilt_btn", onToggleTilt, Modifier.fillMaxWidth())
                 }
                 Spacer(Modifier.height(2.dp))
                 Button(
@@ -209,10 +238,50 @@ fun ResultsScreen(
     isCareerRace: Boolean,
     payout: WeekendPayout?,
     onRaceAgain: () -> Unit,
-    onContinueToPaddock: () -> Unit
+    onContinueToPaddock: () -> Unit,
+    onWatchReplay: (() -> Unit)? = null
 ) {
     BackHandler(onBack = onContinueToPaddock)
     val player = leaderboard.firstOrNull { it.isPlayer }
+    val isPodium = (player?.position ?: 99) <= 3
+    var startedCountUp by remember { mutableStateOf(false) }
+    var confettiTime by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(payout) {
+        startedCountUp = true
+    }
+    LaunchedEffect(isPodium) {
+        if (!isPodium) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 1f / 60f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNs = ns
+                confettiTime += dt
+            }
+        }
+    }
+
+    val animPts by animateIntAsState(
+        targetValue = if (startedCountUp) (payout?.championshipPoints ?: 0) else 0,
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "res_pts"
+    )
+    val animMoneyK by animateIntAsState(
+        targetValue = if (startedCountUp) ((payout?.totalMoney ?: 0) / 1000) else 0,
+        animationSpec = tween(850, easing = FastOutSlowInEasing),
+        label = "res_money"
+    )
+    val animRd by animateIntAsState(
+        targetValue = if (startedCountUp) (payout?.rdPoints ?: 0) else 0,
+        animationSpec = tween(750, easing = FastOutSlowInEasing),
+        label = "res_rd"
+    )
+    val animRep by animateIntAsState(
+        targetValue = if (startedCountUp) (payout?.reputationDelta ?: 0) else 0,
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "res_rep"
+    )
 
     Box(
         modifier = Modifier
@@ -222,6 +291,12 @@ fun ResultsScreen(
             .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
+        if (isPodium) {
+            PodiumConfettiCanvas(
+                timeSec = confettiTime,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         Row(
             modifier = Modifier
                 .widthIn(max = 720.dp)
@@ -236,8 +311,18 @@ fun ResultsScreen(
             // LEFT: Finish summary, payout, lap times & buttons
             Column(modifier = Modifier.weight(0.95f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(circuitName.uppercase(), style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.2.sp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Filled.Flag, contentDescription = "Chequered flag", tint = if (isPodium) SignalGold else AccentCyan, modifier = Modifier.size(13.dp))
+                            Text(
+                                text = if (isPodium) "PODIUM · ${circuitName.uppercase()}" else "CHEQUERED FLAG · ${circuitName.uppercase()}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (isPodium) SignalGold else AccentCyan,
+                                    letterSpacing = 1.1.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
                         Text("FINISHED P${player?.position ?: "-"}", style = MaterialTheme.typography.headlineLarge.copy(color = TextPrimary))
                     }
                     Icon(
@@ -257,10 +342,10 @@ fun ResultsScreen(
                             .padding(8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        PayoutPill("+${payout.championshipPoints}", "PTS", AccentCyan)
-                        PayoutPill("+$${payout.totalMoney / 1000}K", "EARNED", SignalGreen)
-                        PayoutPill("+${payout.rdPoints}", "R&D", SignalGold)
-                        PayoutPill("${if (payout.reputationDelta >= 0) "+" else ""}${payout.reputationDelta}", "REP", TextPrimary)
+                        PayoutPill("+$animPts", "PTS", AccentCyan)
+                        PayoutPill("+$${animMoneyK}K", "EARNED", SignalGreen)
+                        PayoutPill("+$animRd", "R&D", SignalGold)
+                        PayoutPill("${if (animRep >= 0) "+" else ""}$animRep", "REP", TextPrimary)
                     }
                 }
 
@@ -286,17 +371,24 @@ fun ResultsScreen(
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onWatchReplay != null) {
+                        OutlinedButton(onClick = onWatchReplay, modifier = Modifier.weight(1f).height(48.dp).testTag("watch_replay_btn")) {
+                            Icon(Icons.Filled.Videocam, contentDescription = "Watch replay", tint = AccentCyan, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("REPLAY", color = AccentCyan, fontSize = 11.sp)
+                        }
+                    }
                     OutlinedButton(onClick = onRaceAgain, modifier = Modifier.weight(1f).height(48.dp).testTag("race_again_btn")) {
                         Icon(Icons.Filled.Replay, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("AGAIN", color = TextPrimary)
+                        Text("AGAIN", color = TextPrimary, fontSize = 11.sp)
                     }
                     Button(
                         onClick = onContinueToPaddock,
                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                        modifier = Modifier.weight(1.35f).height(48.dp).testTag("continue_paddock_btn")
+                        modifier = Modifier.weight(1.3f).height(48.dp).testTag("continue_paddock_btn")
                     ) {
-                        Text(if (isCareerRace) "TO PADDOCK" else "MAIN MENU", fontWeight = FontWeight.Bold)
+                        Text(if (isCareerRace) "PADDOCK" else "MENU", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
@@ -346,6 +438,49 @@ fun ResultsScreen(
                             style = MaterialTheme.typography.labelMedium.copy(color = TextPrimary)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PodiumConfettiCanvas(timeSec: Float, modifier: Modifier = Modifier) {
+    val palette = remember {
+        arrayOf(AccentCyan, SignalGold, RacingRed, Color.White, SignalGreen, FastestPurple)
+    }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val count = 42
+        for (i in 0 until count) {
+            val seed = (i * 0.6180339f) % 1f
+            val speed = 0.14f + (i % 5) * 0.04f
+            val yFrac = (seed * 0.7f + timeSec * speed) % 1.1f
+            val xBase = ((i * 0.273f + 0.08f) % 1f) * w
+            val sway = sin(timeSec * (1.8f + (i % 4) * 0.4f) + i) * 26f
+            val cx = xBase + sway
+            val cy = yFrac * h
+            val col = palette[i % palette.size].copy(alpha = 0.72f)
+            val cw = 6f + (i % 3) * 3f
+            val ch = 4f + (i % 2) * 4f
+            drawRect(color = col, topLeft = Offset(cx, cy), size = Size(cw, ch))
+        }
+        // Subtle twin fireworks sparks in upper corners
+        val burst = (timeSec * 0.65f) % 1f
+        val alpha = (1f - burst).coerceIn(0f, 0.75f)
+        if (alpha > 0.05f) {
+            val centers = arrayOf(Offset(w * 0.14f, h * 0.18f), Offset(w * 0.86f, h * 0.20f))
+            centers.forEachIndexed { cIdx, ctr ->
+                val radius = burst * 85f
+                val cColor = if (cIdx == 0) SignalGold.copy(alpha = alpha) else AccentCyan.copy(alpha = alpha)
+                for (r in 0 until 10) {
+                    val ang = r * (6.28318f / 10f)
+                    drawCircle(
+                        color = cColor,
+                        radius = 3f,
+                        center = Offset(ctr.x + cos(ang) * radius, ctr.y + sin(ang) * radius)
+                    )
                 }
             }
         }

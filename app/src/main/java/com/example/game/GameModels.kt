@@ -15,6 +15,8 @@ enum class RacePhase { COUNTDOWN, GO, RACING, FINISHED }
 
 enum class CameraMode(val label: String) {
     CHASE("CHASE"),
+    HIGH_CHASE("HIGH"),
+    TV_POD("TV POD"),
     COCKPIT("BONNET")
 }
 
@@ -169,6 +171,12 @@ data class CircuitDefinition(
     val theme: CircuitTheme
 )
 
+enum class FpsLimit(val label: String, val targetFps: Int) {
+    AUTO("AUTO", 60),
+    CAP_30("30 FPS", 30),
+    LOCK_60("60 FPS", 60)
+}
+
 @Immutable
 data class PerfSnapshot(
     val fps: Int = 60,
@@ -179,7 +187,11 @@ data class PerfSnapshot(
     val textureMemoryBytes: Long = 0L,
     val envMapSize: Int = 256,
     val autoDetectedQuality: GraphicsQuality? = null,
-    val suggestedLowerQuality: GraphicsQuality? = null
+    val suggestedLowerQuality: GraphicsQuality? = null,
+    val effectiveFpsCap: Int = 60,
+    val batterySaverActive: Boolean = false,
+    val thermalStepDown: Boolean = false,
+    val fpsLimit: FpsLimit = FpsLimit.AUTO
 )
 
 @Immutable

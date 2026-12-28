@@ -778,6 +778,206 @@ class ApexGpCareerAndRulesTest {
         repeat(20) { engine.frameStep(0.02f) }
         assertTrue("impactFlash must decay smoothly", engine.impactFlash < peakFlash)
     }
+
+    @Test
+    fun cameraModesCycleThroughAllFourPresetsCleanly() {
+        val engine = com.example.game.GameEngine(
+            audio = com.example.game.effects.Audio(),
+            onGearShift = {},
+            onImpactHaptic = {}
+        )
+        val seen = mutableSetOf<com.example.game.CameraMode>()
+        repeat(com.example.game.CameraMode.entries.size) {
+            seen.add(engine.cameraMode)
+            engine.cycleCamera()
+        }
+        assertEquals(4, com.example.game.CameraMode.entries.size)
+        assertEquals(com.example.game.CameraMode.entries.toSet(), seen)
+        assertEquals(com.example.game.CameraMode.CHASE, engine.cameraMode)
+    }
+
+    @Test
+    fun replayRecorderCapturesInterpolatesSeeksAndCyclesDirectorCams() {
+        val recorder = com.example.game.ReplayRecorder(capacity = 32, maxCars = 4)
+        val car = com.example.game.vehicle.Vehicle(
+            id = "player", code = "MER", name = "A. Mercer", teamId = "velo",
+            number = 7, colorArgb = 0xFF00B4D8L, accentArgb = 0xFFFFFFFFL, isPlayer = true
+        )
+        val cars = listOf(car)
+
+        assertFalse("Playback cannot start with < 2 samples", recorder.startPlayback())
+
+        // Record 12 samples spaced 0.1s apart moving along +Z
+        for (i in 0 until 12) {
+            car.x = i * 2f
+            car.z = i * 10f
+            car.speed = 40f + i
+            car.heading = 0.05f * i
+            recorder.maybeRecord(0.11f, i * 0.11f, cars)
+        }
+        assertEquals(12, recorder.frameCount)
+        assertTrue(recorder.startPlayback())
+        assertTrue(recorder.playbackActive)
+
+        // Seek to midpoint and verify interpolated position
+        recorder.seek(0.5f)
+        recorder.applyFrameToCars(0.5f, cars)
+        assertTrue("Interpolated z should be near midpoint (~55m)", car.z in 48f..62f)
+        assertTrue("Interpolated x should be near midpoint (~11m)", car.x in 9.5f..12.5f)
+
+        // Speed cycling: 1.0 -> 0.5 -> 0.25 -> 1.0
+        assertEquals(0.5f, recorder.cycleSpeed(), 0.001f)
+        assertEquals(0.25f, recorder.cycleSpeed(), 0.001f)
+        assertEquals(1.0f, recorder.cycleSpeed(), 0.001f)
+
+        // Director camera styles cycle through all 4 presets cleanly
+        val camSeen = mutableSetOf<com.example.game.ReplayCamStyle>()
+        val camBuf = FloatArray(4)
+        repeat(com.example.game.ReplayCamStyle.entries.size) {
+            camSeen.add(recorder.camStyle)
+            recorder.computeCamera(car, 2.5f, camBuf)
+            assertTrue("Camera coordinates must be finite", camBuf.all { it.isFinite() })
+            recorder.cycleCamStyle()
+        }
+        assertEquals(com.example.game.ReplayCamStyle.entries.toSet(), camSeen)
+
+        recorder.stopPlayback()
+        assertFalse(recorder.playbackActive)
+        recorder.clear()
+        assertEquals(0, recorder.frameCount)
+    }
+
+    @Test
+    fun preRaceCountdownTransitionsThroughCloseUpShotsAndLightsOutPunch() {
+        val engine = com.example.game.GameEngine(
+            audio = com.example.game.effects.Audio(),
+            onGearShift = {},
+            onImpactHaptic = {}
+        )
+        engine.loadCircuitAndGrid(
+            CircuitLibrary.byRound(1),
+            CareerLogic.initialTeams(),
+            "velo", "A. Mercer", "MER",
+            isDemo = false, careerRace = false
+        )
+        assertEquals(RacePhase.COUNTDOWN, engine.phase)
+        assertEquals(0f, engine.cinematicFovPunch, 0.001f)
+
+        var peakPunchOnGo = 0f
+        var sawGo = false
+        var guard = 0
+        while (guard < 220 && !sawGo) {
+            engine.frameStep(0.03f)
+            if (engine.phase == RacePhase.GO) {
+                sawGo = true
+                peakPunchOnGo = engine.cinematicFovPunch
+            }
+            guard++
+        }
+        assertTrue("Race should transition to GO", sawGo)
+        assertTrue("Lights-out should trigger cinematicFovPunch > 0", peakPunchOnGo > 0.2f)
+
+        repeat(45) { engine.frameStep(0.03f) }
+        assertTrue("cinematicFovPunch should decay smoothly after lights-out", engine.cinematicFovPunch < peakPunchOnGo)
+    }
+
+    @Test
+    fun thermalGovernorAndBatterySaverEnforceStepDownAnd30FpsCap() {
+        val perf = com.example.game.PerfMonitor()
+        assertEquals(60, perf.effectiveFpsCap)
+
+        // Manual 30 FPS cap & 60 FPS lock
+        perf.fpsLimit = com.example.game.FpsLimit.CAP_30
+        assertEquals(30, perf.effectiveFpsCap)
+        perf.fpsLimit = com.example.game.FpsLimit.LOCK_60
+        assertEquals(60, perf.effectiveFpsCap)
+
+        // Battery Saver overrides LOCK_60 down to 30 FPS cap
+        perf.batterySaverActive = true
+        assertEquals(30, perf.effectiveFpsCap)
+
+        // Disable Battery Saver and simulate sustained 20 FPS thermal throttling for ~8 seconds
+        perf.batterySaverActive = false
+        perf.reset()
+        repeat(170) {
+            perf.recordFrame(0.05f, com.example.game.GraphicsQuality.HIGH, isRacing = true)
+        }
+        val lower = perf.consumeThermalStepDown(com.example.game.GraphicsQuality.HIGH)
+        assertEquals(com.example.game.GraphicsQuality.MEDIUM, lower)
+        assertTrue("Thermal governor flag should be set", perf.thermalStepDownTriggered)
+        // Cooldown prevents immediate double step-down oscillation
+        org.junit.Assert.assertNull(perf.consumeThermalStepDown(com.example.game.GraphicsQuality.MEDIUM))
+    }
+
+    @Test
+    fun tenRestartsAndTenTrackAndSettingChangesStayBoundedAndClean() {
+        val engine = com.example.game.GameEngine(
+            audio = com.example.game.effects.Audio(),
+            onGearShift = {},
+            onImpactHaptic = {}
+        )
+        val teams = CareerLogic.initialTeams()
+        val circuits = CircuitLibrary.circuits
+        val qualities = com.example.game.GraphicsQuality.entries
+        val tods = com.example.game.TimeOfDayPreset.entries
+        val weathers = com.example.game.WeatherPreset.entries
+
+        // 10 full race restarts
+        for (i in 0 until 10) {
+            engine.loadCircuitAndGrid(
+                circuits[0], teams, "velo", "A. Mercer", "MER",
+                isDemo = false, careerRace = false
+            )
+            repeat(5) { engine.frameStep(0.02f) }
+            assertEquals("Car count must remain strictly 4", 4, engine.cars.size)
+            assertEquals("Replay buffer resets on restart", 0, engine.replay.frameCount)
+        }
+
+        // 10 track + quality + time-of-day + weather transitions
+        for (i in 0 until 10) {
+            val c = circuits[i % circuits.size]
+            engine.applyQuality(qualities[i % qualities.size])
+            engine.applyTimeOfDay(tods[i % tods.size])
+            engine.applyWeatherPreset(weathers[i % weathers.size])
+            engine.loadCircuitAndGrid(
+                c, teams, "velo", "A. Mercer", "MER",
+                isDemo = false, careerRace = false
+            )
+            engine.frameStep(0.016f)
+            assertTrue("Player coordinates must be finite", engine.playerCar.x.isFinite() && engine.playerCar.z.isFinite())
+            assertTrue("Particle pool size stays bounded", engine.particles.items.size <= 300)
+        }
+    }
+
+    @Test
+    fun threeSimulatedDeviceProfilesClassifyAndRespectEnvBudgets() {
+        val low = com.example.ui.render.DeviceTierDetector.classify(totalRamMb = 2048L, cpuCores = 4, benchScoreMs = 42f)
+        val mid = com.example.ui.render.DeviceTierDetector.classify(totalRamMb = 4096L, cpuCores = 6, benchScoreMs = 19f)
+        val high = com.example.ui.render.DeviceTierDetector.classify(totalRamMb = 8192L, cpuCores = 8, benchScoreMs = 6f)
+
+        assertEquals(com.example.game.GraphicsQuality.LOW, low)
+        assertEquals(com.example.game.GraphicsQuality.MEDIUM, mid)
+        assertEquals(com.example.game.GraphicsQuality.HIGH, high)
+
+        assertEquals(128, com.example.ui.render.DeviceTierDetector.envMapSize(low))
+        assertEquals(256, com.example.ui.render.DeviceTierDetector.envMapSize(mid))
+        assertEquals(512, com.example.ui.render.DeviceTierDetector.envMapSize(high))
+
+        assertEquals(1.0f, com.example.ui.render.DeviceTierDetector.pixelRatioCap(low), 0.001f)
+        assertEquals(1.25f, com.example.ui.render.DeviceTierDetector.pixelRatioCap(mid), 0.001f)
+        assertEquals(1.5f, com.example.ui.render.DeviceTierDetector.pixelRatioCap(high), 0.001f)
+
+        // Ensure sky environment cache shrinks cleanly when switching HIGH -> LOW
+        val env = com.example.ui.render.SkyEnvironmentCache()
+        val atm = com.example.ui.render.AtmosphereManager.resolve(CircuitLibrary.byRound(1).theme, com.example.game.TimeOfDayPreset.GOLDEN_HOUR)
+        env.ensureReady(atm, com.example.game.TimeOfDayPreset.GOLDEN_HOUR, high)
+        val highMem = env.memoryBytes
+        env.ensureReady(atm, com.example.game.TimeOfDayPreset.GOLDEN_HOUR, low)
+        val lowMem = env.memoryBytes
+        assertTrue("LOW tier env strip must use strictly less memory than HIGH", lowMem < highMem)
+        env.dispose()
+        assertEquals(0, env.envSize)
+    }
 }
 
 

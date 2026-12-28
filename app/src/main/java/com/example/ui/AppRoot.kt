@@ -1,5 +1,17 @@
 package com.example.ui
 
+import android.app.Activity
+import android.content.ComponentCallbacks2
+import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.view.PixelCopy
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
@@ -11,7 +23,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -20,6 +34,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -29,6 +44,7 @@ import com.example.game.AppScreen
 import com.example.game.CameraMode
 import com.example.ui.hud.PhotoModeOverlay
 import com.example.ui.hud.RaceHud
+import com.example.ui.hud.ReplayOverlay
 import com.example.ui.render.TrackRenderer
 import com.example.ui.screens.CareerHubScreen
 import com.example.ui.screens.CareerViewModel
@@ -38,6 +54,8 @@ import com.example.ui.screens.LoadingScreen
 import com.example.ui.screens.NewCareerScreen
 import com.example.ui.screens.PauseMenu
 import com.example.ui.screens.ResultsScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -57,24 +75,32 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     val negMessage by vm.negotiationMessage.collectAsStateWithLifecycle()
     val statusToast by vm.statusToast.collectAsStateWithLifecycle()
     val photoMode by vm.photoMode.collectAsStateWithLifecycle()
+    val replayMode by vm.replayMode.collectAsStateWithLifecycle()
 
     val renderer = remember { TrackRenderer() }
+    val view = LocalView.current
+    val uiScope = rememberCoroutineScope()
     var frameNanos by remember { mutableLongStateOf(0L) }
     var steerLeftHeld by remember { mutableLongStateOf(0L) }
     var steerRightHeld by remember { mutableLongStateOf(0L) }
     var photoYaw by remember { mutableFloatStateOf(0f) }
     var photoPitch by remember { mutableFloatStateOf(0.32f) }
     var photoDist by remember { mutableFloatStateOf(11.5f) }
+    var photoSaveStatus by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(renderer) {
         onDispose { renderer.dispose() }
     }
 
-    // 60+ fps simulation & Canvas frame pump decoupled from Compose HUD state (12 Hz)
+    // 60+ fps simulation & Canvas frame pump decoupled from Compose HUD state (12 Hz), honoring 30 FPS cap/Battery Saver
     LaunchedEffect(vm.engine) {
         var lastNs = 0L
         while (true) {
             withFrameNanos { ns ->
+                val cap = vm.engine.perfMonitor.effectiveFpsCap
+                if (cap == 30 && lastNs != 0L && (ns - lastNs) < 31_000_000L) {
+                    return@withFrameNanos
+                }
                 val dt = if (lastNs == 0L) 1f / 60f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNs = ns
                 vm.engine.tiltSteer = vm.tiltSteering.steerValue
@@ -84,9 +110,20 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
         }
     }
 
-    // Lifecycle hygiene: pause engine & stop tilt sensor on background
+    // Lifecycle & OS trimMemory hygiene (native context-loss / low-memory recovery)
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, renderer) {
+        val trimCallback = object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            override fun onLowMemory() { renderer.recoverFromTrim() }
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                    renderer.recoverFromTrim()
+                }
+            }
+        }
+        val appCtx = view.context.applicationContext
+        appCtx.registerComponentCallbacks(trimCallback)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
@@ -94,6 +131,7 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                     if (vm.screen.value == AppScreen.RACING) vm.pauseRace()
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    vm.refreshBatterySaver()
                     if (vm.screen.value == AppScreen.RACING && vm.engine.tiltEnabled) {
                         vm.tiltSteering.start()
                     }
@@ -102,11 +140,14 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            appCtx.unregisterComponentCallbacks(trimCallback)
+        }
     }
 
-    // Hardware back pauses active race (ignored while PhotoModeOverlay handles back)
-    BackHandler(enabled = screen == AppScreen.RACING && !photoMode) { vm.pauseRace() }
+    // Hardware back pauses active race (ignored while PhotoModeOverlay or ReplayOverlay handles back)
+    BackHandler(enabled = screen == AppScreen.RACING && !photoMode && !replayMode) { vm.pauseRace() }
 
     Box(
         modifier = Modifier
@@ -170,7 +211,8 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 lapNumber = hud.lap,
                 perfMonitor = eng.perfMonitor,
                 weather = hud.weather,
-                impactFlash = eng.impactFlash
+                impactFlash = eng.impactFlash,
+                fovPunch = eng.cinematicFovPunch
             )
         }
 
@@ -193,24 +235,59 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 },
                 onCycleTimeOfDay = { vm.cycleTimeOfDay() },
                 onCycleQuality = { vm.cycleQuality() },
-                onExit = { vm.exitPhotoMode() }
+                onExit = { vm.exitPhotoMode() },
+                saveStatus = photoSaveStatus,
+                onSaveSnapshot = {
+                    captureSnapshotToGallery(view.context, view) { msg ->
+                        photoSaveStatus = msg
+                        uiScope.launch {
+                            delay(2200)
+                            if (photoSaveStatus == msg) photoSaveStatus = null
+                        }
+                    }
+                }
             )
+        } else if (replayMode) {
+            // Read frameNanos so scrubber smoothly tracks live playback progress
+            val tick = frameNanos
+            val r = vm.engine.replay
+            if (tick >= 0L) {
+                ReplayOverlay(
+                    camStyle = r.camStyle,
+                    paused = r.playbackPaused,
+                    speed = r.playbackSpeed,
+                    progress = r.playbackProgress,
+                    onTogglePause = { vm.toggleReplayPause() },
+                    onCycleSpeed = { vm.cycleReplaySpeed() },
+                    onCycleCamStyle = { vm.cycleReplayCamStyle() },
+                    onSeek = { vm.seekReplay(it) },
+                    onExit = { vm.exitReplay() }
+                )
+            }
         } else when (screen) {
             AppScreen.LOADING -> LoadingScreen(progress = progress)
 
-            AppScreen.INTRO -> IntroScreen(
-                existingCareer = profile,
-                quality = hud.quality,
-                timeOfDay = hud.timeOfDay,
-                weatherPreset = hud.weather.preset,
-                onSelectQuality = { vm.setQuality(it) },
-                onSelectTimeOfDay = { vm.setTimeOfDay(it) },
-                onSelectWeatherPreset = { vm.setWeatherPreset(it) },
-                onContinueCareer = { vm.openCareerHub() },
-                onNewCareer = { vm.openNewCareer() },
-                onQuickRace = { vm.launchQuickRace() },
-                onOpenShowroom = { vm.openShowroom() }
-            )
+            AppScreen.INTRO -> {
+                val pCar = vm.engine.playerCar
+                IntroScreen(
+                    existingCareer = profile,
+                    quality = hud.quality,
+                    timeOfDay = hud.timeOfDay,
+                    weatherPreset = hud.weather.preset,
+                    heroTeamId = pCar.teamId,
+                    heroPrimaryArgb = if (vm.engine.customPrimaryArgb != 0L) vm.engine.customPrimaryArgb else pCar.colorArgb,
+                    heroSecondaryArgb = if (vm.engine.customSecondaryArgb != 0L) vm.engine.customSecondaryArgb else pCar.accentArgb,
+                    heroHelmetArgb = if (vm.engine.customHelmetArgb != 0L) vm.engine.customHelmetArgb else pCar.helmetColorArgb,
+                    heroCarNumber = pCar.number,
+                    onSelectQuality = { vm.setQuality(it) },
+                    onSelectTimeOfDay = { vm.setTimeOfDay(it) },
+                    onSelectWeatherPreset = { vm.setWeatherPreset(it) },
+                    onContinueCareer = { vm.openCareerHub() },
+                    onNewCareer = { vm.openNewCareer() },
+                    onQuickRace = { vm.launchQuickRace() },
+                    onOpenShowroom = { vm.openShowroom() }
+                )
+            }
 
             AppScreen.NEW_CAREER -> NewCareerScreen(
                 onBack = { vm.returnToIntro() },
@@ -307,7 +384,10 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 onOpenPhotoMode = {
                     photoYaw = 0f; photoPitch = 0.32f; photoDist = 11.5f
                     vm.enterPhotoMode()
-                }
+                },
+                fpsLimit = hud.perf.fpsLimit,
+                batterySaverActive = hud.perf.batterySaverActive,
+                onCycleFpsLimit = { vm.cycleFpsLimit() }
             )
 
             AppScreen.RESULTS -> ResultsScreen(
@@ -319,8 +399,68 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 onRaceAgain = { vm.restartCurrentRace() },
                 onContinueToPaddock = {
                     if (hud.isCareerRace) vm.openCareerHub() else vm.returnToIntro()
-                }
+                },
+                onWatchReplay = if (vm.engine.replay.frameCount >= 2) { { vm.enterReplay() } } else null
             )
         }
+    }
+}
+
+private fun findActivity(context: Context): Activity? {
+    var ctx: Context? = context
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+/**
+ * Zero-permission Play-compliant snapshot capture into Pictures/ApexGP via MediaStore (API 29+).
+ */
+private fun captureSnapshotToGallery(context: Context, view: android.view.View, onResult: (String) -> Unit) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        onResult("API 29+ REQUIRED")
+        return
+    }
+    val activity = findActivity(context)
+    val window = activity?.window
+    if (window == null || view.width <= 0 || view.height <= 0) {
+        onResult("SAVE UNAVAILABLE")
+        return
+    }
+    val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+    try {
+        PixelCopy.request(
+            window,
+            bitmap,
+            { copyResult ->
+                if (copyResult == PixelCopy.SUCCESS) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, "apex_gp_${System.currentTimeMillis()}.jpg")
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ApexGP")
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    if (uri != null) {
+                        var saved = false
+                        resolver.openOutputStream(uri)?.use { out ->
+                            saved = bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        }
+                        onResult(if (saved) "SAVED TO GALLERY" else "SAVE FAILED")
+                    } else {
+                        onResult("SAVE FAILED")
+                    }
+                } else {
+                    onResult("CAPTURE FAILED")
+                }
+                bitmap.recycle()
+            },
+            Handler(Looper.getMainLooper())
+        )
+    } catch (_: Exception) {
+        bitmap.recycle()
+        onResult("SAVE FAILED")
     }
 }

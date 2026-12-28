@@ -1,6 +1,7 @@
 package com.example.ui.render
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -8,6 +9,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.graphics.Typeface
+import com.example.game.GraphicsQuality
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Procedural texture generator & cache for Phase 2 car visuals:
@@ -79,9 +83,53 @@ object CarTextureAtlas {
     fun metaForTeam(teamId: String): LiveryMeta =
         teamLiveries.firstOrNull { it.teamId == teamId } ?: teamLiveries.first()
 
+    private var cacheDir: File? = null
+    private var qualityScale: Float = 1.0f
+    private var activeScaleTag: String = "h"
     private var carbonBitmap: Bitmap? = null
     private var carbonShader: BitmapShader? = null
     private val liveryBitmaps = HashMap<String, Bitmap>(4)
+
+    /** Configures persistent disk cache directory (native IndexedDB equivalent). */
+    fun setCacheDir(dir: File?) {
+        cacheDir = dir?.apply { if (!exists()) mkdirs() }
+    }
+
+    /** Adjusts procedural texture resolution scale by GraphicsQuality tier. */
+    fun applyQuality(quality: GraphicsQuality) {
+        val targetScale = when (quality) {
+            GraphicsQuality.LOW -> 0.50f
+            GraphicsQuality.MEDIUM -> 0.75f
+            GraphicsQuality.HIGH, GraphicsQuality.ULTRA -> 1.0f
+        }
+        val tag = when (quality) {
+            GraphicsQuality.LOW -> "l"
+            GraphicsQuality.MEDIUM -> "m"
+            GraphicsQuality.HIGH, GraphicsQuality.ULTRA -> "h"
+        }
+        if (targetScale != qualityScale) {
+            qualityScale = targetScale
+            activeScaleTag = tag
+            dispose()
+        }
+    }
+
+    /** Pre-warms carbon weave and all 4 team livery atlases (call on background dispatcher). */
+    fun prewarmAll(quality: GraphicsQuality, onProgress: (Float) -> Unit = {}) {
+        applyQuality(quality)
+        getCarbonShader()
+        onProgress(0.2f)
+        val total = teamLiveries.size.coerceAtLeast(1)
+        teamLiveries.forEachIndexed { idx, meta ->
+            getLiveryAtlas(meta.teamId, meta.primaryArgb, meta.accentArgb, meta.number)
+            onProgress(0.2f + 0.8f * ((idx + 1).toFloat() / total))
+        }
+    }
+
+    /** Releases non-essential cached bitmaps cleanly on OS trimMemory (recreated lazily on demand). */
+    fun trimMemory() {
+        dispose()
+    }
 
     /** Estimated GPU/RAM bitmap bytes held by cached procedural car textures. */
     val memoryBytes: Long
@@ -97,21 +145,28 @@ object CarTextureAtlas {
     fun getCarbonShader(): BitmapShader? {
         carbonShader?.let { return it }
         return try {
-            val size = 512
-            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bmp)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG)
-            c.drawColor(0xFF12161D.toInt())
-            val cell = 16
-            for (y in 0 until size step cell) {
-                for (x in 0 until size step cell) {
-                    val phase = ((x / cell) + (y / cell)) % 2
-                    p.color = if (phase == 0) 0xFF202733.toInt() else 0xFF161B24.toInt()
-                    c.drawRect(x.toFloat(), y.toFloat(), (x + cell).toFloat(), (y + cell).toFloat(), p)
-                    // Subtle twill diagonal fiber sheen
-                    p.color = if (phase == 0) 0xFF2B3444.toInt() else 0xFF1C222E.toInt()
-                    c.drawLine(x.toFloat(), (y + cell).toFloat(), (x + cell).toFloat(), y.toFloat(), p)
+            val size = (512 * qualityScale).toInt().coerceAtLeast(128)
+            val cacheFile = cacheDir?.let { File(it, "carbon_${activeScaleTag}_$size.png") }
+            val loaded = if (cacheFile != null && cacheFile.exists()) {
+                BitmapFactory.decodeFile(cacheFile.absolutePath)
+            } else null
+            val bmp = loaded ?: run {
+                val created = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val cell = (16 * qualityScale).toInt().coerceAtLeast(6)
+                val c = Canvas(created)
+                val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                c.drawColor(0xFF12161D.toInt())
+                for (y in 0 until size step cell) {
+                    for (x in 0 until size step cell) {
+                        val phase = ((x / cell) + (y / cell)) % 2
+                        p.color = if (phase == 0) 0xFF202733.toInt() else 0xFF161B24.toInt()
+                        c.drawRect(x.toFloat(), y.toFloat(), (x + cell).toFloat(), (y + cell).toFloat(), p)
+                        p.color = if (phase == 0) 0xFF2B3444.toInt() else 0xFF1C222E.toInt()
+                        c.drawLine(x.toFloat(), (y + cell).toFloat(), (x + cell).toFloat(), y.toFloat(), p)
+                    }
                 }
+                if (cacheFile != null) saveBitmapQuietly(created, cacheFile)
+                created
             }
             carbonBitmap = bmp
             val shader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
@@ -123,11 +178,20 @@ object CarTextureAtlas {
     }
 
     fun getLiveryAtlas(teamId: String, primaryArgb: Long, accentArgb: Long, number: Int): Bitmap? {
-        val key = "$teamId:$primaryArgb:$number"
+        val key = "$teamId:$primaryArgb:$number:$activeScaleTag"
         liveryBitmaps[key]?.let { if (!it.isRecycled) return it }
         return try {
-            val w = 1024
-            val h = 512
+            val w = (1024 * qualityScale).toInt().coerceAtLeast(256)
+            val h = (512 * qualityScale).toInt().coerceAtLeast(128)
+            val safeFile = cacheDir?.let { File(it, "livery_${teamId}_${number}_${primaryArgb.toString(16)}_$activeScaleTag.png") }
+            val cached = if (safeFile != null && safeFile.exists()) {
+                BitmapFactory.decodeFile(safeFile.absolutePath)
+            } else null
+            if (cached != null) {
+                liveryBitmaps[key] = cached
+                return cached
+            }
+
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
             val meta = metaForTeam(teamId)
@@ -166,25 +230,36 @@ object CarTextureAtlas {
             val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = contrastTextColor(pCol)
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
-                textSize = 96f
+                textSize = 96f * qualityScale
                 textAlign = Paint.Align.LEFT
             }
             c.drawText(meta.sponsorMain, w * 0.42f, h * 0.58f, txt)
-            txt.textSize = 40f
+            txt.textSize = 40f * qualityScale
             txt.color = withAlpha(contrastTextColor(pCol), 210)
             c.drawText(meta.sponsorSub, w * 0.43f, h * 0.78f, txt)
 
             // Bold race number decal on right tile corner
             txt.textAlign = Paint.Align.CENTER
             txt.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            txt.textSize = 180f
+            txt.textSize = 180f * qualityScale
             txt.color = aCol
             c.drawText("$number", w * 0.87f, h * 0.65f, txt)
 
+            if (safeFile != null) saveBitmapQuietly(bmp, safeFile)
             liveryBitmaps[key] = bmp
             bmp
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun saveBitmapQuietly(bmp: Bitmap, file: File) {
+        try {
+            FileOutputStream(file).use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+            }
+        } catch (_: Throwable) {
+            // Disk cache is opportunistic; ignore storage full/read-only failures cleanly
         }
     }
 

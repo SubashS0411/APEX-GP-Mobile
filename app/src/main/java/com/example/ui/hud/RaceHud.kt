@@ -1,5 +1,8 @@
 package com.example.ui.hud
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,7 +41,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -116,6 +123,21 @@ fun RaceHud(
         var radarExpanded by remember { mutableStateOf(false) }
         var headerTapCount by remember { mutableIntStateOf(0) }
         var headerLastTapMs by remember { mutableLongStateOf(0L) }
+        var lastPos by remember { mutableIntStateOf(hud.position) }
+        var posPopTarget by remember { mutableFloatStateOf(1f) }
+        LaunchedEffect(hud.position) {
+            if (hud.position != lastPos) {
+                lastPos = hud.position
+                posPopTarget = 1.24f
+                delay(180)
+                posPopTarget = 1f
+            }
+        }
+        val posScale by animateFloatAsState(
+            targetValue = posPopTarget,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            label = "hud_position_pop"
+        )
 
         // Top-Left: Position badge (triple-tap toggles debug overlay) + 4-driver leaderboard tower + inline minimap
         Row(
@@ -150,7 +172,11 @@ fun RaceHud(
                             color = if (hud.position == 1) SignalGold else TextPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 22.sp
-                        )
+                        ),
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = posScale
+                            scaleY = posScale
+                        }
                     )
                     Text("/4", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary), modifier = Modifier.padding(bottom = 3.dp))
                     Spacer(Modifier.width(4.dp))
@@ -345,7 +371,19 @@ fun RaceHud(
                         Text(formatTime(hud.currentLapSec), style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontSize = 9.sp))
                     }
                     if (hud.bestLapSec > 0f) {
-                        TimingRow("BEST", formatTime(hud.bestLapSec), FastestPurple)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(FastestPurple.copy(alpha = 0.24f))
+                                .border(0.75.dp, FastestPurple.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("BEST", style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold))
+                            Text(formatTime(hud.bestLapSec), style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFE9D5FF), fontWeight = FontWeight.Bold, fontSize = 9.sp))
+                        }
                     }
                     if (hud.lap > 1 && hud.bestLapSec > 0f) {
                         val deltaStr = "%+.2fs".format(hud.lapDeltaSec)
@@ -435,7 +473,14 @@ fun RaceHud(
                     Text("DRW ${hud.perf.drawOps}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
                     Text("TRI ${hud.perf.triangles}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
                     Text("MEM $memLabel", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
-                    Text(tierLabel, style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontSize = 8.sp))
+                    Text(
+                        when {
+                            hud.perf.batterySaverActive -> "30 BAT"
+                            hud.perf.effectiveFpsCap == 30 -> "30 CAP"
+                            else -> tierLabel
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontSize = 8.sp)
+                    )
                 }
             }
 

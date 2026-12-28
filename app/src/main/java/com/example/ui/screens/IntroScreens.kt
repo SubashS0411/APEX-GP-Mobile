@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,13 +43,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -56,7 +67,12 @@ import com.example.data.CareerProfile
 import com.example.game.GraphicsQuality
 import com.example.game.TimeOfDayPreset
 import com.example.game.WeatherPreset
+import com.example.game.track.CircuitLibrary
+import com.example.ui.render.AtmosphereManager
+import com.example.ui.render.CarRenderer
+import com.example.ui.render.SkyEnvironmentCache
 import com.example.ui.theme.AccentCyan
+import kotlinx.coroutines.delay
 import com.example.ui.theme.BgCarbon
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.PanelGlass
@@ -66,8 +82,24 @@ import com.example.ui.theme.SignalGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
+private val LoadingTips = listOf(
+    "TIP: Switch to INTER tyres when the Doppler radar turns yellow or red.",
+    "TIP: Hold DRIFT into tight hairpins to rotate faster and build exit speed.",
+    "TIP: Stay right on the final straight when told BOX for a 2.5s pit stop.",
+    "TIP: Triple-tap the top-left position badge (or F3) for live render stats.",
+    "TIP: Use BOOST out of slow corners — it drops the camera for max speed sensation."
+)
+
 @Composable
 fun LoadingScreen(progress: Float) {
+    var tipIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1800)
+            tipIndex = (tipIndex + 1) % LoadingTips.size
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -76,7 +108,7 @@ fun LoadingScreen(progress: Float) {
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 380.dp).padding(24.dp),
+            modifier = Modifier.widthIn(max = 460.dp).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -106,6 +138,17 @@ fun LoadingScreen(progress: Float) {
                         .background(AccentCyan)
                 )
             }
+            AnimatedContent(
+                targetState = LoadingTips[tipIndex],
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "loading_tip_transition"
+            ) { tip ->
+                Text(
+                    text = tip,
+                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 11.sp),
+                    modifier = Modifier.padding(top = 4.dp).testTag("loading_tip_text")
+                )
+            }
         }
     }
 }
@@ -116,6 +159,11 @@ fun IntroScreen(
     quality: GraphicsQuality,
     timeOfDay: TimeOfDayPreset,
     weatherPreset: WeatherPreset,
+    heroTeamId: String = "velo",
+    heroPrimaryArgb: Long = 0xFF00B4D8L,
+    heroSecondaryArgb: Long = 0xFFFFFFFFL,
+    heroHelmetArgb: Long = 0xFF00E5FFL,
+    heroCarNumber: Int = 7,
     onSelectQuality: (GraphicsQuality) -> Unit,
     onSelectTimeOfDay: (TimeOfDayPreset) -> Unit,
     onSelectWeatherPreset: (WeatherPreset) -> Unit,
@@ -250,18 +298,31 @@ fun IntroScreen(
                 }
             }
 
-            // RIGHT PANE: Primary CTAs
+            // RIGHT PANE: Live 3D Hero Turntable Preview + Primary CTAs
             Column(
                 modifier = Modifier
-                    .weight(0.75f)
-                    .widthIn(max = 320.dp)
+                    .weight(0.78f)
+                    .widthIn(max = 330.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(PanelGlass)
                     .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                IntroHeroTurntable(
+                    teamId = heroTeamId,
+                    primaryArgb = heroPrimaryArgb,
+                    secondaryArgb = heroSecondaryArgb,
+                    helmetArgb = heroHelmetArgb,
+                    carNumber = heroCarNumber,
+                    quality = quality,
+                    timeOfDay = timeOfDay,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(90.dp)
+                )
+
                 if (existingCareer != null) {
                     Button(
                         onClick = onContinueCareer,
@@ -380,6 +441,101 @@ fun IntroScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun IntroHeroTurntable(
+    teamId: String,
+    primaryArgb: Long,
+    secondaryArgb: Long,
+    helmetArgb: Long,
+    carNumber: Int,
+    quality: GraphicsQuality,
+    timeOfDay: TimeOfDayPreset,
+    modifier: Modifier = Modifier
+) {
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    val stats = remember { IntArray(2) }
+    val atm = remember(timeOfDay) {
+        AtmosphereManager.resolve(CircuitLibrary.byRound(1).theme, timeOfDay)
+    }
+    val envCache = remember { SkyEnvironmentCache() }
+    DisposableEffect(envCache) {
+        onDispose { envCache.dispose() }
+    }
+    val envSpec = remember(atm, timeOfDay, quality) {
+        envCache.ensureReady(atm, timeOfDay, quality)
+        envCache.sampleEnv(0.28f)
+    }
+
+    LaunchedEffect(Unit) {
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { ns ->
+                val dt = if (lastNs == 0L) 1f / 60f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNs = ns
+                timeSec += dt
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xCC131B29), Color(0xEE0B0E14))))
+            .border(0.75.dp, HairlineBorder, RoundedCornerShape(12.dp))
+            .testTag("intro_hero_turntable")
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.66f
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(Color(primaryArgb).copy(alpha = 0.24f), Color.Transparent),
+                    Offset(cx, cy),
+                    size.width * 0.44f
+                ),
+                radius = size.width * 0.44f,
+                center = Offset(cx, cy)
+            )
+            CarRenderer.drawTurntableCar(
+                scope = this,
+                teamId = teamId,
+                primaryArgb = primaryArgb,
+                accentArgb = secondaryArgb,
+                number = carNumber,
+                compoundArgb = 0xFFFF2A2AL,
+                quality = quality,
+                atm = atm,
+                envSpecArgb = envSpec,
+                centerX = cx,
+                centerY = cy,
+                orbitYaw = 0.55f + timeSec * 0.36f,
+                orbitPitch = 0.23f + kotlin.math.sin(timeSec * 0.42f) * 0.04f,
+                zoomDist = 5.5f,
+                steerAngle = 0.10f,
+                wheelSpin = timeSec * 1.4f,
+                speed = 0f,
+                drsOpen = 0f,
+                brakeHeat = 0f,
+                isBraking = false,
+                rainBlink = false,
+                timeSec = timeSec,
+                statsOut = stats,
+                helmetArgb = helmetArgb
+            )
+        }
+        Text(
+            text = "#$carNumber · LIVE GARAGE",
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = AccentCyan.copy(alpha = 0.85f),
+                fontSize = 8.sp,
+                letterSpacing = 1.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
 }
 

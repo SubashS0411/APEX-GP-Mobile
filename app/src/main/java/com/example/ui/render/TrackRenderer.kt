@@ -59,6 +59,16 @@ class TrackRenderer {
         cachedVignetteBrush = null; cachedVignetteKey = 0
     }
 
+    /** Safe recovery after OS trimMemory / context-loss equivalent: drops cached brushes & atlases cleanly. */
+    fun recoverFromTrim() {
+        cachedSkyBrush = null; cachedSkyKey = 0L
+        cachedFogBrush = null; cachedFogKey = 0L
+        cachedBoostBrush = null; cachedBoostKey = 0
+        cachedVignetteBrush = null; cachedVignetteKey = 0
+        CarTextureAtlas.trimMemory()
+        TrackTextureCache.trimMemory()
+    }
+
     fun draw(
         scope: DrawScope,
         track: TrackGenerator,
@@ -78,12 +88,15 @@ class TrackRenderer {
         lapNumber: Int,
         perfMonitor: PerfMonitor,
         weather: WeatherSnapshot = WeatherSnapshot(),
-        impactFlash: Float = 0f
+        impactFlash: Float = 0f,
+        fovPunch: Float = 0f
     ) {
         val w = scope.size.width; val h = scope.size.height
         if (w < 10f || h < 10f) return
         stats[0] = 0; stats[1] = 0
 
+        CarTextureAtlas.applyQuality(quality)
+        TrackTextureCache.applyQuality(quality)
         val th = track.definition.theme
         val atm = AtmosphereManager.resolve(th, timeOfDay)
         val rig = skyEnvCache.ensureReady(atm, timeOfDay, quality)
@@ -95,10 +108,19 @@ class TrackRenderer {
         val rain = weather.rainIntensity.coerceIn(0f, 1f)
         val wet = weather.wetness.coerceIn(0f, 1f)
         val speedNorm = (player.speed / 100f).coerceIn(0f, 1.25f)
-        val fov = if (cameraMode == CameraMode.CHASE) {
-            0.94f - speedNorm * 0.14f - (if (player.boosting) 0.09f else 0f)
-        } else 0.85f - speedNorm * 0.06f
-        val pitch = if (cameraMode == CameraMode.CHASE) 0.42f else 0.47f
+        val baseFov = when (cameraMode) {
+            CameraMode.CHASE -> 0.94f - speedNorm * 0.14f - (if (player.boosting) 0.09f else 0f)
+            CameraMode.HIGH_CHASE -> 0.96f - speedNorm * 0.11f - (if (player.boosting) 0.07f else 0f)
+            CameraMode.TV_POD -> 0.88f - speedNorm * 0.10f - (if (player.boosting) 0.06f else 0f)
+            CameraMode.COCKPIT -> 0.85f - speedNorm * 0.06f
+        }
+        val fov = (baseFov - fovPunch * 0.09f).coerceAtLeast(0.66f)
+        val pitch = when (cameraMode) {
+            CameraMode.CHASE -> 0.42f
+            CameraMode.HIGH_CHASE -> 0.50f
+            CameraMode.TV_POD -> 0.44f
+            CameraMode.COCKPIT -> 0.47f
+        }
         proj.configure(w, h, camX, camY, camZ, camHeading, fov, pitch, camShake, timeSec)
         val hz = proj.horizonY
 
