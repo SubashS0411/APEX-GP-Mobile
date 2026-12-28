@@ -1,0 +1,6 @@
+{
+  "name": "Apex GP",
+  "description": "Open-wheel circuit racing game with 8-car AI grid, tyre and fuel strategy, dynamic weather, pit stops, and procedural audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

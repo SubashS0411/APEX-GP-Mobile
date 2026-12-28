@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Apex GP</string>
+    <string name="tagline">MULTI-SEASON CAREER RACING</string>
+    <string name="cd_pause">Pause race</string>
+    <string name="cd_camera">Switch camera mode</string>
+    <string name="cd_mute">Toggle audio</string>
+    <string name="cd_reset">Reset car to track</string>
+    <string name="cd_steer_left">Steer left</string>
+    <string name="cd_steer_right">Steer right</string>
+</resources>

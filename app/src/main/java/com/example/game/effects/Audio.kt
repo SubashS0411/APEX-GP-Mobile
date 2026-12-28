@@ -1,0 +1,113 @@
+package com.example.game.effects
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
+
+/**
+ * Procedural real-time PCM audio engine (AudioTrack streaming) generating RPM-tracked
+ * open-wheel harmonics, tyre screech, boost whoosh, collision thud, and countdown beeps.
+ */
+class Audio {
+    @Volatile var muted = false
+    @Volatile var active = false
+    @Volatile private var rpmNorm = 0f
+    @Volatile private var throttle = 0f
+    @Volatile private var speedNorm = 0f
+    @Volatile private var drift = 0f
+    @Volatile private var boosting = false
+    @Volatile private var running = false
+    @Volatile private var impactTimer = 0f
+    @Volatile private var impactGain = 0f
+    @Volatile private var beepTimer = 0f
+    @Volatile private var beepFreq = 440f
+
+    private var thread: Thread? = null
+    private var track: AudioTrack? = null
+
+    fun start() {
+        if (running) return
+        running = true
+        val sr = 22050
+        val minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(2048)
+        val at = try {
+            AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setBufferSizeInBytes(minBuf)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        } catch (_: Throwable) { running = false; return }
+        track = at
+        try { at.play() } catch (_: Throwable) { at.release(); track = null; running = false; return }
+
+        thread = Thread({
+            val buf = ShortArray(512)
+            var p1 = 0.0; var p2 = 0.0; var pw = 0.0; var pb = 0.0
+            var lfsr = 0xACE1; var prevN = 0f
+            val dt = 1f / sr; val twoPi = 2.0 * PI
+            while (running) {
+                if (muted || !active) {
+                    for (i in buf.indices) {
+                        var s = 0f
+                        if (!muted && beepTimer > 0f) {
+                            pb += twoPi * beepFreq * dt
+                            s = (sin(pb) * 0.22 * (beepTimer * 6f).coerceAtMost(1f)).toFloat()
+                            beepTimer -= dt
+                        }
+                        buf[i] = (s * 30000f).toInt().coerceIn(-32767, 32767).toShort()
+                    }
+                    try { at.write(buf, 0, buf.size) } catch (_: Throwable) { break }
+                    continue
+                }
+                val baseF = 115.0 + rpmNorm * 430.0 + (if (boosting) 55.0 else 0.0)
+                val whineF = 720.0 + speedNorm * 1150.0 + (if (boosting) 680.0 else 0.0)
+                val vol = 0.09f + throttle * 0.14f + rpmNorm * 0.08f
+                for (i in buf.indices) {
+                    p1 += twoPi * baseF * dt; p2 += twoPi * baseF * 1.997 * dt; pw += twoPi * whineF * dt
+                    if (p1 > twoPi) p1 -= twoPi; if (p2 > twoPi) p2 -= twoPi; if (pw > twoPi) pw -= twoPi
+                    var s = ((sin(p1) + sin(p2) * 0.62 + sin(p1 * 3.0) * 0.26) * 0.52 * vol).toFloat()
+                    s /= (1f + abs(s) * 0.8f)
+                    if (boosting || speedNorm > 0.35f) s += (sin(pw) * (if (boosting) 0.06f else (speedNorm - 0.35f) * 0.025f)).toFloat()
+
+                    val bit = ((lfsr ushr 0) xor (lfsr ushr 2) xor (lfsr ushr 3) xor (lfsr ushr 5)) and 1
+                    lfsr = (lfsr ushr 1) or (bit shl 15)
+                    val rn = ((lfsr and 0xFFFF) / 32768f) - 1f
+                    val hp = rn - prevN * 0.65f; prevN = rn
+                    if (drift > 0.05f) s += hp * drift * 0.09f
+                    if (boosting) s += rn * 0.05f
+                    if (impactTimer > 0f) {
+                        s += (sin(impactTimer * 280.0) * 0.45 + rn * 0.35).toFloat() * (impactTimer / 0.22f).coerceIn(0f, 1f) * impactGain
+                        impactTimer -= dt
+                    }
+                    if (beepTimer > 0f) {
+                        pb += twoPi * beepFreq * dt
+                        s += (sin(pb) * 0.22 * (beepTimer * 6f).coerceAtMost(1f)).toFloat()
+                        beepTimer -= dt
+                    }
+                    buf[i] = (s * 29000f).toInt().coerceIn(-32767, 32767).toShort()
+                }
+                try { at.write(buf, 0, buf.size) } catch (_: Throwable) { break }
+            }
+        }, "ApexGpAudio").apply { isDaemon = true; start() }
+    }
+
+    fun update(rpmFraction: Float, throttle: Float, speedNorm: Float, drift: Float, boosting: Boolean) {
+        this.rpmNorm = rpmFraction; this.throttle = throttle; this.speedNorm = speedNorm
+        this.drift = drift; this.boosting = boosting
+    }
+
+    fun playImpact(intensity: Float) { impactGain = intensity.coerceIn(0.15f, 1f); impactTimer = 0.22f }
+    fun playLightBeep() { beepFreq = 440f; beepTimer = 0.15f }
+    fun playGoBeep() { beepFreq = 880f; beepTimer = 0.32f }
+
+    fun release() {
+        running = false
+        try { thread?.join(200) } catch (_: InterruptedException) {}
+        try { track?.stop(); track?.release() } catch (_: Throwable) {}
+        thread = null; track = null
+    }
+}

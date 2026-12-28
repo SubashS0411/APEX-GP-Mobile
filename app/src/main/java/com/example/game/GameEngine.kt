@@ -1,0 +1,645 @@
+package com.example.game
+
+import com.example.career.CareerLogic
+import com.example.data.TeamEntity
+import com.example.game.ai.AIDriver
+import com.example.game.effects.Audio
+import com.example.game.effects.ParticleKind
+import com.example.game.effects.Particles
+import com.example.game.track.CheckpointSystem
+import com.example.game.track.CircuitLibrary
+import com.example.game.track.TrackGenerator
+import com.example.game.vehicle.Vehicle
+import com.example.game.vehicle.VehiclePhysics
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.sin
+
+/**
+ * Owns the 120 Hz fixed-timestep simulation loop, 6-circuit TrackGenerator,
+ * 4-car grid (player + 3 AI opponents), frame-rate-independent camera smoothing,
+ * pooled particles/skid marks, PerfMonitor, and 12 Hz HudSnapshot push to Jetpack Compose.
+ */
+class GameEngine(
+    val audio: Audio,
+    private val onGearShift: () -> Unit,
+    private val onImpactHaptic: (Float) -> Unit
+) {
+    var track = TrackGenerator(CircuitLibrary.byRound(1))
+        private set
+    private var aiDriver = AIDriver(track)
+    private val checkpoints = CheckpointSystem()
+    val particles = Particles()
+    val perfMonitor = PerfMonitor()
+
+    val cars = ArrayList<Vehicle>(4)
+    lateinit var playerCar: Vehicle
+        private set
+
+    var phase = RacePhase.COUNTDOWN
+        private set
+    var countdownLights = 0
+        private set
+    var raceTimeSec = 0f
+        private set
+    private var phaseTimer = 0f
+
+    var demoMode = true          // Cinematic fly-through behind title & Career Hub
+    var paused = false
+    var isCareerRace = true
+    var cameraMode = CameraMode.CHASE
+    var quality = GraphicsQuality.HIGH
+        private set
+    var timeOfDayPreset = TimeOfDayPreset.AUTO
+    var showPerfOverlay = false
+    var tiltEnabled = false
+
+    // Interpolated camera state + explicit spline hint to avoid full-track fallback scans
+    var camX = 0f; var camY = 6f; var camZ = -18f
+    var camHeading = 0f; var camShake = 0f; var alpha = 1f
+    var camTrackIndex = 0
+        private set
+    private var flyT = 0f
+    private var orbitAngle = 0f
+
+    // Player inputs
+    var touchSteer = 0f; var tiltSteer = 0f
+    var touchThrottle = 0f; var touchBrake = 0f
+    var touchHandbrake = false; var touchBoost = false
+
+    private var accumulator = 0f
+    private var hudAccum = 0f
+    private var particleAccum = 0f
+    private var lastGear = 1
+
+    private var fastestLapHolderId = ""
+    private var fastestLapSec = 0f
+    private var centerBanner: String? = null
+    private var centerBannerPurple = false
+    private var bannerTimer = 0f
+
+    private var lastPrevX = 0f; private var lastPrevZ = 0f
+    private var hasPrevSkid = false
+
+    private val _hudState = MutableStateFlow(HudSnapshot())
+    val hudState: StateFlow<HudSnapshot> = _hudState.asStateFlow()
+
+    var onPlayerFinished: ((orderIds: List<String>, playerTotalSec: Float, playerBestLap: Float, fastestLapHolderId: String) -> Unit)? = null
+
+    init {
+        particles.applyBudget(quality.maxParticles, quality.maxSkids)
+        val defaultTeams = CareerLogic.initialTeams()
+        loadCircuitAndGrid(
+            circuit = CircuitLibrary.byRound(1),
+            teams = defaultTeams,
+            playerTeamId = "velo",
+            playerName = "A. Mercer",
+            playerCode = "MER",
+            isDemo = true,
+            careerRace = false
+        )
+    }
+
+    fun applyQuality(newQuality: GraphicsQuality) {
+        quality = newQuality
+        particles.applyBudget(newQuality.maxParticles, newQuality.maxSkids)
+        perfMonitor.onQualityChanged(newQuality)
+        pushHud()
+    }
+
+    fun applyTimeOfDay(preset: TimeOfDayPreset) {
+        timeOfDayPreset = preset
+        pushHud()
+    }
+
+    fun setPerfOverlayVisible(visible: Boolean) {
+        showPerfOverlay = visible
+        pushHud()
+    }
+
+    fun loadCircuitAndGrid(
+        circuit: CircuitDefinition,
+        teams: List<TeamEntity>,
+        playerTeamId: String,
+        playerName: String,
+        playerCode: String,
+        isDemo: Boolean,
+        careerRace: Boolean
+    ) {
+        track = TrackGenerator(circuit)
+        aiDriver = AIDriver(track)
+        particles.clear()
+        particles.applyBudget(quality.maxParticles, quality.maxSkids)
+        perfMonitor.reset()
+
+        // Clear any lingering input flags on restart
+        touchSteer = 0f; tiltSteer = 0f
+        touchThrottle = 0f; touchBrake = 0f
+        touchHandbrake = false; touchBoost = false
+
+        demoMode = isDemo
+        isCareerRace = careerRace
+        paused = false
+        phase = RacePhase.COUNTDOWN
+        countdownLights = 0
+        raceTimeSec = 0f
+        phaseTimer = 0f
+        accumulator = 0f
+        hudAccum = 0f
+        particleAccum = 0f
+        camShake = 0f
+        orbitAngle = 0f
+        flyT = 0f
+        fastestLapHolderId = ""
+        fastestLapSec = 0f
+        centerBanner = null
+        centerBannerPurple = false
+        bannerTimer = 0f
+        hasPrevSkid = false
+        lastPrevX = 0f
+        lastPrevZ = 0f
+        lastGear = 1
+
+        val sortedTeams = teams.sortedByDescending { it.tier }
+        val playerTeam = sortedTeams.firstOrNull { it.id == playerTeamId } ?: sortedTeams.last()
+        val rivalTeams = sortedTeams.filter { it.id != playerTeam.id }.take(3)
+
+        cars.clear()
+        // Staggered 4-car starting grid; player starts P4 to charge through the pack!
+        val gridSpecs = listOf(
+            GridSlot(rivalTeams.getOrNull(0), isPlayer = false, slot = 1),
+            GridSlot(rivalTeams.getOrNull(1), isPlayer = false, slot = 2),
+            GridSlot(rivalTeams.getOrNull(2), isPlayer = false, slot = 3),
+            GridSlot(playerTeam, isPlayer = true, slot = 4)
+        )
+
+        for (gs in gridSpecs) {
+            val team = gs.team ?: playerTeam
+            val car = if (gs.isPlayer) {
+                Vehicle(
+                    id = "player",
+                    code = playerCode,
+                    name = playerName,
+                    teamId = team.id,
+                    number = team.carNumber,
+                    colorArgb = team.primaryColorArgb,
+                    accentArgb = team.accentColorArgb,
+                    isPlayer = true,
+                    baseAiPace = 1f,
+                    upgrades = CareerLogic.modifiersForTeam(team)
+                ).also { playerCar = it }
+            } else {
+                Vehicle(
+                    id = team.id,
+                    code = team.aiDriverCode,
+                    name = team.aiDriverName,
+                    teamId = team.id,
+                    number = team.carNumber,
+                    colorArgb = team.primaryColorArgb,
+                    accentArgb = team.accentColorArgb,
+                    isPlayer = false,
+                    baseAiPace = team.baseAiPace,
+                    upgrades = CareerLogic.modifiersForTeam(team),
+                    aiLaneSeed = gs.slot * 1.13f
+                )
+            }
+
+            val row = (gs.slot - 1) / 2
+            val rightCol = (gs.slot - 1) % 2 == 1
+            val behind = 12f + row * 9.5f + if (rightCol) 4.0f else 0f
+            val s = (track.totalLength - behind + track.totalLength) % track.totalLength
+            val sp = track.sampleAtS(s)
+            val lat = if (rightCol) 3.0f else -3.0f
+            car.x = sp.x + sp.nx * lat
+            car.y = sp.y
+            car.z = sp.z + sp.nz * lat
+            car.heading = sp.heading
+            car.vx = 0f; car.vz = 0f
+            car.forwardSpeed = 0f; car.lateralSpeed = 0f; car.speed = 0f
+            car.angularVel = 0f; car.steerAngle = 0f
+            car.throttleSmoothed = 0f
+            car.bodyPitch = 0f; car.bodyRoll = 0f; car.surfaceShake = 0f
+            car.wheelSpin = 0f
+            car.boostEnergy = 1f; car.boosting = false
+            car.isBraking = false; car.isDrifting = false; car.drsActive = false
+            car.aiStuckTimer = 0f; car.aiMistakeTimer = 0f; car.aiMistakeBias = 0f
+            car.input.clear()
+            car.savePrev()
+            car.trackIndex = sp.index
+            car.trackT = sp.t
+            car.trackS = sp.s
+            car.lateralOffset = lat
+            car.aiBlendedLat = lat
+            car.position = gs.slot
+            car.totalProgress = -behind / track.totalLength
+            car.lastCheckpoint = GameConfig.CHECKPOINT_COUNT - 1
+            car.checkpointMask = 0
+            car.lap = 1
+            car.finished = false
+            car.finishTimeSec = 0f
+            car.currentLapStartSec = 0f
+            car.lastLapSec = 0f
+            car.bestLapSec = 0f
+            car.lapTimes.clear()
+            cars.add(car)
+        }
+
+        camHeading = playerCar.heading
+        camX = playerCar.x - sin(camHeading) * 11.2f
+        camY = playerCar.y + 4.1f
+        camZ = playerCar.z - cos(camHeading) * 11.2f
+        camTrackIndex = playerCar.trackIndex
+        audio.active = !isDemo
+        pushHud()
+    }
+
+    fun previewCircuit(circuit: CircuitDefinition) {
+        if (track.definition.id != circuit.id) {
+            track = TrackGenerator(circuit)
+            aiDriver = AIDriver(track)
+            particles.clear()
+            flyT = 0f
+            camTrackIndex = 0
+        }
+    }
+
+    fun cycleCamera(): CameraMode {
+        cameraMode = if (cameraMode == CameraMode.CHASE) CameraMode.COCKPIT else CameraMode.CHASE
+        pushHud(); return cameraMode
+    }
+
+    fun cycleQuality(): GraphicsQuality {
+        val all = GraphicsQuality.entries
+        val next = all[(quality.ordinal + 1) % all.size]
+        applyQuality(next)
+        return next
+    }
+
+    fun toggleMute(): Boolean {
+        audio.muted = !audio.muted
+        pushHud(); return audio.muted
+    }
+
+    fun resetPlayerToTrack() {
+        val sp = track.samples[playerCar.trackIndex]
+        playerCar.x = sp.x; playerCar.y = sp.y; playerCar.z = sp.z; playerCar.heading = sp.heading
+        playerCar.vx = 0f; playerCar.vz = 0f; playerCar.angularVel = 0f; playerCar.speed = 0f
+        playerCar.forwardSpeed = 0f; playerCar.lateralSpeed = 0f
+        playerCar.bodyPitch = 0f; playerCar.bodyRoll = 0f; playerCar.surfaceShake = 0f
+        playerCar.savePrev()
+        camHeading = sp.heading
+        camX = sp.x - sin(camHeading) * 11.2f
+        camY = sp.y + 4.1f
+        camZ = sp.z - cos(camHeading) * 11.2f
+        camTrackIndex = sp.index
+        camShake = 0f
+        hasPrevSkid = false
+        showBanner("RESET TO TRACK", false, 1.4f)
+    }
+
+    fun frameStep(rawDt: Float) {
+        if (paused) { audio.active = false; return }
+        val dt = rawDt.coerceIn(0.001f, GameConfig.MAX_FRAME_DT)
+
+        perfMonitor.recordFrame(rawDt, quality, !demoMode && phase != RacePhase.FINISHED)
+        perfMonitor.activeParticles = particles.activeCount
+
+        accumulator += dt
+        while (accumulator >= GameConfig.FIXED_DT) {
+            fixedStep(GameConfig.FIXED_DT)
+            accumulator -= GameConfig.FIXED_DT
+        }
+        alpha = (accumulator / GameConfig.FIXED_DT).coerceIn(0f, 1f)
+
+        updateCamera(dt)
+
+        // Procedural audio sync
+        audio.active = !demoMode && phase != RacePhase.FINISHED
+        if (audio.active) {
+            audio.update(
+                rpmFraction = playerCar.rpmFraction,
+                throttle = playerCar.throttleSmoothed,
+                speedNorm = (playerCar.speed / GameConfig.BASE_TOP_SPEED).coerceIn(0f, 1f),
+                drift = if (playerCar.isDrifting) (abs(playerCar.lateralSpeed) / 14f).coerceIn(0f, 1f) else 0f,
+                boosting = playerCar.boosting
+            )
+            if (playerCar.gear > lastGear && playerCar.speed > 12f) onGearShift()
+            lastGear = playerCar.gear
+        }
+
+        // Particles & accumulating skid marks
+        particleAccum += dt
+        if (particleAccum >= 0.03f) {
+            emitParticles()
+            particleAccum = 0f
+        }
+        particles.step(dt)
+
+        if (bannerTimer > 0f) {
+            bannerTimer -= dt
+            if (bannerTimer <= 0f) centerBanner = null
+        }
+
+        hudAccum += dt
+        if (hudAccum >= GameConfig.HUD_PUSH_DT) {
+            hudAccum = 0f
+            pushHud()
+        }
+    }
+
+    private fun fixedStep(dt: Float) {
+        if (!demoMode) {
+            when (phase) {
+                RacePhase.COUNTDOWN -> {
+                    phaseTimer += dt
+                    val target = (phaseTimer / GameConfig.START_LIGHT_INTERVAL_SEC).toInt()
+                    if (target > countdownLights && countdownLights < 5) {
+                        countdownLights = target.coerceAtMost(5)
+                        audio.playLightBeep()
+                    }
+                    if (phaseTimer >= GameConfig.START_LIGHT_INTERVAL_SEC * 5.6f) {
+                        phase = RacePhase.GO
+                        countdownLights = -1
+                        phaseTimer = 0f
+                        audio.playGoBeep()
+                    }
+                }
+                RacePhase.GO -> {
+                    raceTimeSec += dt; phaseTimer += dt
+                    if (phaseTimer >= GameConfig.GO_HOLD_SEC) {
+                        phase = RacePhase.RACING; countdownLights = 0
+                    }
+                }
+                RacePhase.RACING, RacePhase.FINISHED -> raceTimeSec += dt
+            }
+        }
+
+        // Control routing
+        for (car in cars) {
+            if (car.isPlayer) {
+                when {
+                    demoMode -> aiDriver.driveAutoCruise(car, 48f)
+                    car.finished -> aiDriver.driveAutoCruise(car, 30f)
+                    else -> {
+                        val s = if (tiltEnabled && abs(touchSteer) < 0.05f) tiltSteer else touchSteer
+                        car.input.steer = s.coerceIn(-1f, 1f)
+                        car.input.throttle = touchThrottle.coerceIn(0f, 1f)
+                        car.input.brake = touchBrake.coerceIn(0f, 1f)
+                        car.input.handbrake = touchHandbrake
+                        car.input.boost = touchBoost
+                    }
+                }
+            } else {
+                if (demoMode) aiDriver.driveAutoCruise(car, 46f)
+                else aiDriver.update(car, cars, playerCar, raceTimeSec, dt)
+            }
+        }
+
+        val physPhase = if (demoMode) RacePhase.RACING else phase
+        for (car in cars) {
+            car.savePrev()
+            val prevT = car.trackT
+            VehiclePhysics.step(car, track, physPhase, dt)
+
+            if (!demoMode && !car.finished && physPhase != RacePhase.COUNTDOWN) {
+                val lapDone = checkpoints.update(prevT, car.trackT, car.checkpointMask, car.lastCheckpoint) { m, l ->
+                    car.checkpointMask = m; car.lastCheckpoint = l
+                }
+                if (lapDone) {
+                    val lapTime = raceTimeSec - car.currentLapStartSec
+                    car.currentLapStartSec = raceTimeSec
+                    car.lastLapSec = lapTime
+                    car.lapTimes.add(lapTime)
+                    if (car.bestLapSec == 0f || lapTime < car.bestLapSec) {
+                        car.bestLapSec = lapTime
+                        if (car.isPlayer && car.lap > 1) showBanner("NEW BEST LAP", true, 2.4f)
+                    }
+                    if (fastestLapSec == 0f || lapTime < fastestLapSec) {
+                        fastestLapSec = lapTime
+                        fastestLapHolderId = car.id
+                    }
+
+                    if (car.lap >= GameConfig.TOTAL_LAPS) {
+                        car.finished = true
+                        car.finishTimeSec = raceTimeSec
+                        if (car.isPlayer) {
+                            phase = RacePhase.FINISHED
+                            val sorted = sortedCars()
+                            onPlayerFinished?.invoke(
+                                sorted.map { it.id },
+                                car.finishTimeSec,
+                                if (car.bestLapSec > 0f) car.bestLapSec else lapTime,
+                                fastestLapHolderId
+                            )
+                        }
+                    } else {
+                        car.lap++
+                        if (car.isPlayer && car.lap == GameConfig.TOTAL_LAPS) {
+                            showBanner("FINAL LAP", false, 2.2f)
+                        }
+                    }
+                }
+                val tAdj = if (car.lap == 1 && car.lastCheckpoint >= GameConfig.CHECKPOINT_COUNT - 2 && car.trackT > 0.8f) {
+                    car.trackT - 1f
+                } else car.trackT
+                car.totalProgress = (car.lap - 1) + tAdj
+            }
+        }
+
+        // Car-to-car bounce + sparks
+        VehiclePhysics.resolveCarCollisions(cars) { ix, iy, iz, intensity, involvesPlayer ->
+            val sparkCount = when (quality) {
+                GraphicsQuality.ULTRA -> 14
+                GraphicsQuality.HIGH -> 10
+                GraphicsQuality.MEDIUM -> 7
+                GraphicsQuality.LOW -> 4
+            }
+            particles.emitSparks(ix, iy, iz, sparkCount)
+            if (involvesPlayer && !demoMode) {
+                camShake = max(camShake, intensity * 0.72f)
+                audio.playImpact(intensity)
+                onImpactHaptic(intensity)
+            }
+        }
+
+        // Update live positions & gaps
+        val ordered = sortedCars()
+        val leaderProg = ordered.firstOrNull()?.totalProgress ?: 0f
+        for (i in ordered.indices) {
+            val c = ordered[i]
+            c.position = i + 1
+            c.gapSeconds = if (i == 0) 0f else (max(0f, leaderProg - c.totalProgress) * track.totalLength) / 62f
+        }
+    }
+
+    private fun emitParticles() {
+        val smokeStep = if (quality == GraphicsQuality.LOW) 2 else 1
+        for (i in cars.indices step smokeStep) {
+            val c = cars[i]
+            val sinH = sin(c.heading); val cosH = cos(c.heading)
+            val rx = c.x - sinH * 1.9f; val rz = c.z - cosH * 1.9f
+
+            val heavyBraking = c.isBraking && c.speed > 26f
+            val cornerExitSlip = c.isDrifting || (heavyBraking && abs(c.steerAngle) > 0.1f)
+            if (c.isDrifting || c.surface == SurfaceType.GRAVEL || heavyBraking) {
+                if (c.isDrifting || c.surface == SurfaceType.GRAVEL) {
+                    particles.emit(ParticleKind.SMOKE, rx + cosH * 0.85f, c.y + 0.25f, rz - sinH * 0.85f, -c.vx * 0.1f, 0.55f, -c.vz * 0.1f, 0.54f, 0.58f)
+                    particles.emit(ParticleKind.SMOKE, rx - cosH * 0.85f, c.y + 0.25f, rz + sinH * 0.85f, -c.vx * 0.1f, 0.55f, -c.vz * 0.1f, 0.54f, 0.58f)
+                }
+                if (c.isPlayer && c.surface == SurfaceType.ASPHALT && cornerExitSlip) {
+                    if (hasPrevSkid) {
+                        val a = if (heavyBraking) 0.52f else 0.42f
+                        particles.addSkid(lastPrevX + cosH * 0.78f, c.y + 0.05f, lastPrevZ - sinH * 0.78f, rx + cosH * 0.78f, rz - sinH * 0.78f, 0.26f, a)
+                        particles.addSkid(lastPrevX - cosH * 0.78f, c.y + 0.05f, lastPrevZ + sinH * 0.78f, rx - cosH * 0.78f, rz + sinH * 0.78f, 0.26f, a)
+                    }
+                    lastPrevX = rx; lastPrevZ = rz; hasPrevSkid = true
+                }
+            } else if (c.isPlayer) {
+                hasPrevSkid = false
+            }
+
+            if (c.boosting) {
+                particles.emit(ParticleKind.FLAME, rx - sinH * 0.35f, c.y + 0.28f, rz - cosH * 0.35f, -c.vx * 0.18f, 0.15f, -c.vz * 0.18f, 0.42f, 0.18f)
+                if (quality.drawHeatHaze) {
+                    particles.emit(ParticleKind.SPARK, rx - sinH * 0.4f, c.y + 0.22f, rz - cosH * 0.4f, -c.vx * 0.35f, 0.8f, -c.vz * 0.35f, 0.12f, 0.22f)
+                }
+            }
+
+            // Subtle exhaust heat shimmer when running fast on High/Ultra
+            if (quality.drawHeatHaze && c.isPlayer && c.speed > 42f && !c.boosting) {
+                particles.emit(ParticleKind.HEAT, rx - sinH * 0.35f, c.y + 0.38f, rz - cosH * 0.35f, -c.vx * 0.05f, 0.7f, -c.vz * 0.05f, 0.36f, 0.26f)
+            }
+        }
+    }
+
+    private fun updateCamera(dt: Float) {
+        if (demoMode) {
+            // Smooth cinematic fly-through along circuit spline
+            flyT = (flyT + dt * 0.013f) % 1f
+            val idx = (flyT * track.samples.size).toInt().coerceIn(0, track.samples.size - 1)
+            val sp = track.samples[idx]
+            val side = sin(flyT * 12.56637f) * 6.2f
+            camX = sp.x + sp.nx * side - sp.tx * 24f
+            camY = sp.y + 11.2f
+            camZ = sp.z + sp.nz * side - sp.tz * 24f
+            camHeading = sp.heading
+            camTrackIndex = idx
+            camShake = 0f
+            return
+        }
+
+        val px = playerCar.interpX(alpha)
+        val py = playerCar.interpY(alpha)
+        val pz = playerCar.interpZ(alpha)
+        val ph = playerCar.interpHeading(alpha)
+
+        if (phase == RacePhase.FINISHED) {
+            // Smooth cooldown orbit camera
+            orbitAngle += dt * 0.45f
+            camX = px + sin(orbitAngle) * 12.5f
+            camY = py + 4.8f
+            camZ = pz + cos(orbitAngle) * 12.5f
+            camHeading = atan2(px - camX, pz - camZ)
+            camTrackIndex = playerCar.trackIndex
+            camShake = 0f
+            return
+        }
+
+        // Frame-rate-independent exponential smoothing eliminates high-speed jitter
+        val hSmooth = 1f - exp(-7.8f * dt)
+        val dH = track.wrapAngle(ph - camHeading)
+        camHeading = track.wrapAngle(camHeading + dH * hSmooth)
+
+        val dist = if (cameraMode == CameraMode.CHASE) 10.8f + (playerCar.speed / 95f) * 1.35f else -0.35f
+        val height = if (cameraMode == CameraMode.CHASE) 3.95f else 1.28f
+        val tx = px - sin(camHeading) * dist
+        val tz = pz - cos(camHeading) * dist
+        val ty = py + height
+
+        if (cameraMode == CameraMode.COCKPIT) {
+            camX = tx; camY = ty; camZ = tz; camHeading = ph
+        } else {
+            val pSmooth = 1f - exp(-14.5f * dt)
+            camX += (tx - camX) * pSmooth
+            camY += (ty - camY) * pSmooth
+            camZ += (tz - camZ) * pSmooth
+        }
+        camTrackIndex = playerCar.trackIndex
+
+        val shakeDecay = exp(-8.5f * dt)
+        camShake = max(camShake * shakeDecay, playerCar.surfaceShake * 0.24f)
+    }
+
+    private fun sortedCars(): List<Vehicle> = cars.sortedWith { a, b ->
+        when {
+            a.finished && b.finished -> a.finishTimeSec.compareTo(b.finishTimeSec)
+            a.finished -> -1
+            b.finished -> 1
+            else -> b.totalProgress.compareTo(a.totalProgress)
+        }
+    }
+
+    private fun showBanner(text: String, purple: Boolean, duration: Float) {
+        centerBanner = text
+        centerBannerPurple = purple
+        bannerTimer = duration
+    }
+
+    private fun pushHud() {
+        val ordered = sortedCars()
+        val curLapSec = if (phase == RacePhase.COUNTDOWN) 0f else max(0f, raceTimeSec - playerCar.currentLapStartSec)
+        val delta = if (playerCar.bestLapSec > 0f && playerCar.lap > 1) curLapSec - (playerCar.bestLapSec * playerCar.trackT) else 0f
+
+        _hudState.value = HudSnapshot(
+            phase = phase,
+            countdownLights = countdownLights,
+            raceTimeSec = raceTimeSec,
+            position = playerCar.position,
+            lap = playerCar.lap,
+            totalLaps = GameConfig.TOTAL_LAPS,
+            speedKmh = (playerCar.speed * 3.6f).toInt(),
+            gear = playerCar.gear,
+            rpmFraction = playerCar.rpmFraction,
+            boostEnergy = playerCar.boostEnergy,
+            boosting = playerCar.boosting,
+            handbrake = playerCar.input.handbrake,
+            drsActive = playerCar.drsActive,
+            currentLapSec = curLapSec,
+            lastLapSec = playerCar.lastLapSec,
+            bestLapSec = playerCar.bestLapSec,
+            lapDeltaSec = delta,
+            wrongWay = playerCar.wrongWay,
+            offTrack = playerCar.offTrack,
+            centerBanner = centerBanner,
+            centerBannerPurple = centerBannerPurple,
+            leaderboard = ordered.map {
+                DriverRaceStanding(
+                    id = it.id, code = it.code, name = it.name, teamId = it.teamId,
+                    colorArgb = it.colorArgb, accentArgb = it.accentArgb, number = it.number,
+                    position = it.position, isPlayer = it.isPlayer, gapSeconds = it.gapSeconds,
+                    lap = it.lap, finished = it.finished, totalTimeSec = it.finishTimeSec,
+                    bestLapSec = it.bestLapSec, lapTimes = it.lapTimes.toList()
+                )
+            },
+            fastestLapHolderId = fastestLapHolderId,
+            fastestLapSec = fastestLapSec,
+            circuitName = track.definition.name,
+            cameraMode = cameraMode,
+            quality = quality,
+            timeOfDay = timeOfDayPreset,
+            showPerfOverlay = showPerfOverlay,
+            perf = perfMonitor.snapshot(quality),
+            muted = audio.muted,
+            tiltEnabled = tiltEnabled,
+            isCareerRace = isCareerRace
+        )
+    }
+
+    private data class GridSlot(val team: TeamEntity?, val isPlayer: Boolean, val slot: Int)
+}
