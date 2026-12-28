@@ -208,8 +208,26 @@ enum class FpsLimit(val label: String, val targetFps: Int) {
 @Immutable
 data class PerfSnapshot(
     val fps: Int = 60,
+    val avgFrameMs: Float = 16.7f,
+    val p95FrameMs: Float = 16.7f,
+    val worstFrame10sMs: Float = 16.7f,
+    val inputMs: Float = 0f,
+    val physicsMs: Float = 0f,
+    val aiMs: Float = 0f,
+    val raceLogicMs: Float = 0f,
+    val renderSubmitMs: Float = 0f,
+    val hudComposeMs: Float = 0f,
+    val particlesMs: Float = 0f,
+    val ambientActorsMs: Float = 0f,
     val drawOps: Int = 0,
     val triangles: Int = 0,
+    val geometriesCount: Int = 3,
+    val texturesCount: Int = 0,
+    val heapUsedMb: Int = 0,
+    val heapMaxMb: Int = 0,
+    val pixelRatio: Float = 1f,
+    val renderWidthPx: Int = 0,
+    val renderHeightPx: Int = 0,
     val activeParticles: Int = 0,
     val dynamicScale: Float = 1.0f,
     val textureMemoryBytes: Long = 0L,
@@ -220,6 +238,22 @@ data class PerfSnapshot(
     val batterySaverActive: Boolean = false,
     val thermalStepDown: Boolean = false,
     val fpsLimit: FpsLimit = FpsLimit.AUTO
+)
+
+@Immutable
+data class BenchSummary(
+    val elapsedSec: Float,
+    val totalFrames: Int,
+    val avgFps: Int,
+    val avgFrameMs: Float,
+    val p95FrameMs: Float,
+    val worstFrameMs: Float,
+    val framesOver33ms: Int,
+    val framesOver50ms: Int,
+    val avgDrawOps: Int,
+    val avgTriangles: Int,
+    val peakHeapMb: Int,
+    val topBottlenecks: List<String>
 )
 
 @Immutable

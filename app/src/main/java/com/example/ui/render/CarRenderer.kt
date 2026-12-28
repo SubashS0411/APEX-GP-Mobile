@@ -94,6 +94,15 @@ object CarRenderer {
     private var cachedBonnetHeight = -1f
     private var cachedBonnetBrush: Brush? = null
 
+    // Zero-allocation shared wheel geometry lookup arrays (FL, FR, RL, RR)
+    private val wheelCentersX = floatArrayOf(-CarModel3D.FRONT_TRACK_X, CarModel3D.FRONT_TRACK_X, -CarModel3D.REAR_TRACK_X, CarModel3D.REAR_TRACK_X)
+    private val wheelCentersZ = floatArrayOf(CarModel3D.FRONT_AXLE_Z, CarModel3D.FRONT_AXLE_Z, CarModel3D.REAR_AXLE_Z, CarModel3D.REAR_AXLE_Z)
+    private val wheelR = floatArrayOf(CarModel3D.FRONT_WHEEL_R, CarModel3D.FRONT_WHEEL_R, CarModel3D.REAR_WHEEL_R, CarModel3D.REAR_WHEEL_R)
+    private val wheelW = floatArrayOf(CarModel3D.FRONT_WHEEL_W, CarModel3D.FRONT_WHEEL_W, CarModel3D.REAR_WHEEL_W, CarModel3D.REAR_WHEEL_W)
+    private val numberLabelCache = HashMap<Int, String>(16)
+
+    private fun numberLabel(n: Int): String = numberLabelCache.getOrPut(n) { n.toString() }
+
     fun dispose() {
         drsAnimMap.clear()
         brakeHeatMap.clear()
@@ -519,11 +528,6 @@ object CarRenderer {
         val wheelBlur = (speed / 18f).coerceIn(0f, 1f)
         val spinAngle = wheelSpin * 2.5f
 
-        val wheelCentersX = floatArrayOf(-CarModel3D.FRONT_TRACK_X, CarModel3D.FRONT_TRACK_X, -CarModel3D.REAR_TRACK_X, CarModel3D.REAR_TRACK_X)
-        val wheelCentersZ = floatArrayOf(CarModel3D.FRONT_AXLE_Z, CarModel3D.FRONT_AXLE_Z, CarModel3D.REAR_AXLE_Z, CarModel3D.REAR_AXLE_Z)
-        val wheelR = floatArrayOf(CarModel3D.FRONT_WHEEL_R, CarModel3D.FRONT_WHEEL_R, CarModel3D.REAR_WHEEL_R, CarModel3D.REAR_WHEEL_R)
-        val wheelW = floatArrayOf(CarModel3D.FRONT_WHEEL_W, CarModel3D.FRONT_WHEEL_W, CarModel3D.REAR_WHEEL_W, CarModel3D.REAR_WHEEL_W)
-
         for (wi in 0 until 4) {
             val wcx = wheelCentersX[wi]
             val wcy = wheelR[wi]
@@ -621,7 +625,7 @@ object CarRenderer {
                         numberPaint.textSize = (scalePxPerMeter * 0.16f).coerceIn(7f, 22f)
                         numberPaint.color = contrastPaintColor(accentArgb)
                         drawIntoCanvas { canvas ->
-                            canvas.nativeCanvas.drawText("$number", mx, my + numberPaint.textSize * 0.35f, numberPaint)
+                            canvas.nativeCanvas.drawText(numberLabel(number), mx, my + numberPaint.textSize * 0.35f, numberPaint)
                         }
                     }
                 }
@@ -856,7 +860,7 @@ object CarRenderer {
             numberPaint.textSize = (h * 0.048f).coerceIn(10f, 24f)
             numberPaint.color = contrastPaintColor(car.colorArgb)
             drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawText("${car.number}", w * 0.5f - steerPx * 0.13f, h * 0.86f, numberPaint)
+                canvas.nativeCanvas.drawText(numberLabel(car.number), w * 0.5f - steerPx * 0.13f, h * 0.86f, numberPaint)
             }
 
             // Turning front tyres with live compound ring (red Slick / green Inter)

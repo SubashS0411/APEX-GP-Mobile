@@ -157,6 +157,7 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 TrackTextureCache.prewarmAll(targetTier)
             }
+            engine.prewarmPools()
             _loadingProgress.value = 0.88f
             delay(90)
             _loadingProgress.value = 1.0f
@@ -430,6 +431,23 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissLowerQualitySuggestion() {
         engine.perfMonitor.dismissSuggestion(engine.quality)
+    }
+
+    fun startThreeMinBenchmark() {
+        _photoMode.value = false
+        _replayMode.value = false
+        engine.startBenchmark {
+            _screen.value = AppScreen.PAUSED
+        }
+        _screen.value = AppScreen.RACING
+    }
+
+    fun cancelBenchmark() {
+        engine.cancelBenchmark()
+    }
+
+    fun clearBenchSummary() {
+        engine.clearBenchSummary()
     }
 
     fun purchaseUpgrade(dept: UpgradeDepartment) {

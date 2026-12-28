@@ -100,7 +100,8 @@ fun PauseMenu(
     handlingPreset: HandlingPreset = HandlingPreset.BALANCED,
     steerControlMode: SteerControlMode = SteerControlMode.BUTTONS,
     onCycleHandlingPreset: () -> Unit = {},
-    onCycleSteerControlMode: () -> Unit = {}
+    onCycleSteerControlMode: () -> Unit = {},
+    onStartBenchmark: () -> Unit = {}
 ) {
     BackHandler(onBack = onResume)
     Box(
@@ -201,7 +202,12 @@ fun PauseMenu(
                     QuickTile("CONTROLS", steerControlMode.label, steerControlMode == SteerControlMode.ANALOG_TOUCH, "pause_steer_mode_btn", onCycleSteerControlMode, Modifier.weight(1f))
                 }
                 if (tiltSupported) {
-                    QuickTile("STEERING", if (tiltEnabled) "TILT" else "TOUCH", tiltEnabled, "pause_tilt_btn", onToggleTilt, Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickTile("STEERING", if (tiltEnabled) "TILT" else "TOUCH", tiltEnabled, "pause_tilt_btn", onToggleTilt, Modifier.weight(1f))
+                        QuickTile("3-MIN BENCH", "AUTO RUN", false, "pause_bench_btn", onStartBenchmark, Modifier.weight(1f))
+                    }
+                } else {
+                    QuickTile("3-MIN BENCH", "AUTO RUN", false, "pause_bench_btn", onStartBenchmark, Modifier.fillMaxWidth())
                 }
                 Spacer(Modifier.height(2.dp))
                 Button(

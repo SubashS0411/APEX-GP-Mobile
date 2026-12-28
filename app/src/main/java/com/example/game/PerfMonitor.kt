@@ -1,8 +1,11 @@
 package com.example.game
 
 /**
- * Tracks rolling frame rate, renderer draw-op / triangle estimates, active particle counts,
- * and flags a lower GraphicsQuality suggestion if average FPS stays under 40 for 5 seconds.
+ * High-precision frame-time profiler & thermal governor.
+ * Tracks rolling FPS, average & 95th-percentile frame time, worst frame in the last 10 s,
+ * per-stage nanosecond timings (input, physics, AI, race logic, render submit, HUD/Compose,
+ * particles/effects, ambient actors), draw ops/triangles, texture/geometry counts, JVM heap,
+ * pixel ratio, render resolution, and dynamic scale (0.60 .. 1.00).
  */
 class PerfMonitor {
     private val window = FloatArray(30)
@@ -10,10 +13,55 @@ class PerfMonitor {
     private var filled = 0
     private var sumFps = 0f
 
+    // Rolling 10-second frame-time ring buffer (zero-allocation scratch sort for p95)
+    private val frameRingMs = FloatArray(RING_CAPACITY)
+    private val frameRingAgeSec = FloatArray(RING_CAPACITY)
+    private val sortScratch = FloatArray(RING_CAPACITY)
+    private var ringCursor = 0
+    private var ringFilled = 0
+    private var elapsedClockSec = 0f
+    private var statsRefreshAccum = 0f
+
+    // Smoothed per-stage timings (ms)
+    var inputMs: Float = 0f
+        private set
+    var physicsMs: Float = 0f
+        private set
+    var aiMs: Float = 0f
+        private set
+    var raceLogicMs: Float = 0f
+        private set
+    var renderSubmitMs: Float = 0f
+        private set
+    var hudComposeMs: Float = 0f
+        private set
+    var particlesMs: Float = 0f
+        private set
+    var ambientActorsMs: Float = 0f
+        private set
+
+    // Summary stats computed lazily from the last 10 s window
     var currentFps: Int = 60
         private set
+    var avgFrameMs: Float = 16.7f
+        private set
+    var p95FrameMs: Float = 16.7f
+        private set
+    var worstFrame10sMs: Float = 16.7f
+        private set
+
+    // Render / memory counters
     var drawOps: Int = 0
     var triangles: Int = 0
+    var geometriesCount: Int = 3
+    var texturesCount: Int = 0
+    var heapUsedMb: Int = 0
+        private set
+    var heapMaxMb: Int = 0
+        private set
+    var pixelRatio: Float = 1f
+    var renderWidthPx: Int = 0
+    var renderHeightPx: Int = 0
     var activeParticles: Int = 0
     var dynamicScale: Float = 1.0f
         private set
@@ -34,8 +82,39 @@ class PerfMonitor {
     private var thermalCooldownSec = 0f
     private var dismissedForQuality: GraphicsQuality? = null
 
+    fun recordStage(stage: PerfStage, elapsedNs: Long) {
+        val ms = elapsedNs * 1e-6f
+        val blend = 0.18f
+        when (stage) {
+            PerfStage.INPUT -> inputMs += (ms - inputMs) * blend
+            PerfStage.PHYSICS -> physicsMs += (ms - physicsMs) * blend
+            PerfStage.AI -> aiMs += (ms - aiMs) * blend
+            PerfStage.RACE_LOGIC -> raceLogicMs += (ms - raceLogicMs) * blend
+            PerfStage.RENDER_SUBMIT -> renderSubmitMs += (ms - renderSubmitMs) * blend
+            PerfStage.HUD_COMPOSE -> hudComposeMs += (ms - hudComposeMs) * blend
+            PerfStage.PARTICLES -> particlesMs += (ms - particlesMs) * blend
+            PerfStage.AMBIENT_ACTORS -> ambientActorsMs += (ms - ambientActorsMs) * blend
+        }
+    }
+
+    fun recordStageRaw(stage: PerfStage, elapsedMs: Float) {
+        when (stage) {
+            PerfStage.INPUT -> inputMs = elapsedMs
+            PerfStage.PHYSICS -> physicsMs = elapsedMs
+            PerfStage.AI -> aiMs = elapsedMs
+            PerfStage.RACE_LOGIC -> raceLogicMs = elapsedMs
+            PerfStage.RENDER_SUBMIT -> renderSubmitMs = elapsedMs
+            PerfStage.HUD_COMPOSE -> hudComposeMs = elapsedMs
+            PerfStage.PARTICLES -> particlesMs = elapsedMs
+            PerfStage.AMBIENT_ACTORS -> ambientActorsMs = elapsedMs
+        }
+    }
+
     fun recordFrame(dt: Float, currentQuality: GraphicsQuality, isRacing: Boolean) {
         if (dt <= 0.0005f || dt > 0.25f) return
+        val dtMs = dt * 1000f
+        elapsedClockSec += dt
+
         val instFps = (1f / dt).coerceIn(5f, 120f)
         if (filled == window.size) {
             sumFps -= window[cursor]
@@ -47,14 +126,28 @@ class PerfMonitor {
         cursor = (cursor + 1) % window.size
         currentFps = (sumFps / filled).toInt()
 
+        frameRingMs[ringCursor] = dtMs
+        frameRingAgeSec[ringCursor] = elapsedClockSec
+        ringCursor = (ringCursor + 1) % RING_CAPACITY
+        if (ringFilled < RING_CAPACITY) ringFilled++
+
+        statsRefreshAccum += dt
+        if (statsRefreshAccum >= 0.25f) {
+            statsRefreshAccum = 0f
+            recomputeWindowStats()
+            updateHeapStats()
+        }
+
         // Dynamic resolution / detail scale governor (0.60 .. 1.00)
         if (isRacing) {
             scaleAdjustAccum += dt
             if (scaleAdjustAccum >= SCALE_STEP_INTERVAL_SEC) {
                 scaleAdjustAccum = 0f
-                if (currentFps < SCALE_DOWN_FPS && dynamicScale > MIN_DYNAMIC_SCALE) {
+                val downTarget = if (fpsLimit == FpsLimit.CAP_30 || batterySaverActive) 26 else SCALE_DOWN_FPS
+                val upTarget = if (fpsLimit == FpsLimit.CAP_30 || batterySaverActive) 29 else SCALE_UP_FPS
+                if (currentFps < downTarget && dynamicScale > MIN_DYNAMIC_SCALE) {
                     dynamicScale = (dynamicScale - SCALE_STEP).coerceAtLeast(MIN_DYNAMIC_SCALE)
-                } else if (currentFps >= SCALE_UP_FPS && dynamicScale < MAX_DYNAMIC_SCALE) {
+                } else if (currentFps >= upTarget && dynamicScale < MAX_DYNAMIC_SCALE) {
                     dynamicScale = (dynamicScale + SCALE_STEP * 0.6f).coerceAtMost(MAX_DYNAMIC_SCALE)
                 }
             }
@@ -83,6 +176,35 @@ class PerfMonitor {
         } else {
             thermalLowFpsSec = 0f
         }
+    }
+
+    private fun recomputeWindowStats() {
+        val cutoff = elapsedClockSec - WORST_WINDOW_SEC
+        var count = 0
+        var sum = 0f
+        var worst = 0f
+        for (i in 0 until ringFilled) {
+            if (frameRingAgeSec[i] >= cutoff) {
+                val v = frameRingMs[i]
+                sortScratch[count++] = v
+                sum += v
+                if (v > worst) worst = v
+            }
+        }
+        if (count == 0) return
+        avgFrameMs = sum / count
+        worstFrame10sMs = worst
+        // Insertion/shell sort subset in place for exact p95 without allocating
+        shellSort(sortScratch, count)
+        val p95Idx = ((count - 1) * 0.95f).toInt().coerceIn(0, count - 1)
+        p95FrameMs = sortScratch[p95Idx]
+    }
+
+    private fun updateHeapStats() {
+        val rt = Runtime.getRuntime()
+        val usedBytes = rt.totalMemory() - rt.freeMemory()
+        heapUsedMb = (usedBytes / 1_048_576L).toInt()
+        heapMaxMb = (rt.maxMemory() / 1_048_576L).toInt()
     }
 
     /** Returns a lower tier once if sustained low FPS crosses the thermal threshold. */
@@ -119,7 +241,24 @@ class PerfMonitor {
         cursor = 0
         filled = 0
         sumFps = 0f
+        frameRingMs.fill(0f)
+        frameRingAgeSec.fill(0f)
+        ringCursor = 0
+        ringFilled = 0
+        elapsedClockSec = 0f
+        statsRefreshAccum = 0f
         currentFps = 60
+        avgFrameMs = 16.7f
+        p95FrameMs = 16.7f
+        worstFrame10sMs = 16.7f
+        inputMs = 0f
+        physicsMs = 0f
+        aiMs = 0f
+        raceLogicMs = 0f
+        renderSubmitMs = 0f
+        hudComposeMs = 0f
+        particlesMs = 0f
+        ambientActorsMs = 0f
         dynamicScale = 1.0f
         scaleAdjustAccum = 0f
         lowFpsDurationSec = 0f
@@ -128,10 +267,43 @@ class PerfMonitor {
         thermalStepDownTriggered = false
     }
 
+    fun topBottleneckSummary(): List<String> {
+        val stages = arrayOf(
+            "Render Submit" to renderSubmitMs,
+            "Physics" to physicsMs,
+            "AI" to aiMs,
+            "HUD/Compose" to hudComposeMs,
+            "Particles/FX" to particlesMs,
+            "Race Logic" to raceLogicMs,
+            "Ambient Actors" to ambientActorsMs,
+            "Input" to inputMs
+        )
+        stages.sortByDescending { it.second }
+        return stages.take(5).map { (name, ms) -> "$name: %.2f ms".format(ms) }
+    }
+
     fun snapshot(currentQuality: GraphicsQuality): PerfSnapshot = PerfSnapshot(
         fps = currentFps,
+        avgFrameMs = avgFrameMs,
+        p95FrameMs = p95FrameMs,
+        worstFrame10sMs = worstFrame10sMs,
+        inputMs = inputMs,
+        physicsMs = physicsMs,
+        aiMs = aiMs,
+        raceLogicMs = raceLogicMs,
+        renderSubmitMs = renderSubmitMs,
+        hudComposeMs = hudComposeMs,
+        particlesMs = particlesMs,
+        ambientActorsMs = ambientActorsMs,
         drawOps = drawOps,
         triangles = triangles,
+        geometriesCount = geometriesCount,
+        texturesCount = texturesCount,
+        heapUsedMb = heapUsedMb,
+        heapMaxMb = heapMaxMb,
+        pixelRatio = pixelRatio,
+        renderWidthPx = renderWidthPx,
+        renderHeightPx = renderHeightPx,
         activeParticles = activeParticles,
         dynamicScale = dynamicScale,
         textureMemoryBytes = textureMemoryBytes,
@@ -144,7 +316,36 @@ class PerfMonitor {
         fpsLimit = fpsLimit
     )
 
+    private fun shellSort(arr: FloatArray, len: Int) {
+        var gap = len / 2
+        while (gap > 0) {
+            for (i in gap until len) {
+                val tmp = arr[i]
+                var j = i
+                while (j >= gap && arr[j - gap] > tmp) {
+                    arr[j] = arr[j - gap]
+                    j -= gap
+                }
+                arr[j] = tmp
+            }
+            gap /= 2
+        }
+    }
+
+    enum class PerfStage {
+        INPUT,
+        PHYSICS,
+        AI,
+        RACE_LOGIC,
+        RENDER_SUBMIT,
+        HUD_COMPOSE,
+        PARTICLES,
+        AMBIENT_ACTORS
+    }
+
     companion object {
+        private const val RING_CAPACITY = 640
+        private const val WORST_WINDOW_SEC = 10.0f
         const val LOW_FPS_THRESHOLD = 40
         const val LOW_FPS_TRIGGER_SEC = 5.0f
         const val THERMAL_LOW_FPS = 26

@@ -7,8 +7,11 @@ package com.example.game
 object GameConfig {
     // Simulation loop rates
     const val FIXED_DT = 1f / 120f
+    const val MAX_SUBSTEPS_PER_FRAME = 5
     const val MAX_FRAME_DT = 0.05f
-    const val HUD_PUSH_HZ = 12f
+    const val AI_UPDATE_HZ = 30f
+    const val AI_UPDATE_DT = 1f / AI_UPDATE_HZ
+    const val HUD_PUSH_HZ = 10f
     const val HUD_PUSH_DT = 1f / HUD_PUSH_HZ
 
     // Race rules

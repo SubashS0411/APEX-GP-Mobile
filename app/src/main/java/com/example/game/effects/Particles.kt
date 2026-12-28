@@ -70,8 +70,16 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
     }
 
     fun applyBudget(maxP: Int, maxS: Int) {
-        activeParticleLimit = maxP.coerceIn(16, items.size)
-        activeSkidLimit = maxS.coerceIn(20, skids.size)
+        val newP = maxP.coerceIn(16, items.size)
+        val newS = maxS.coerceIn(20, skids.size)
+        if (newP < activeParticleLimit) {
+            for (i in newP until items.size) items[i].active = false
+        }
+        if (newS < activeSkidLimit) {
+            for (i in newS until skids.size) skids[i].active = false
+        }
+        activeParticleLimit = newP
+        activeSkidLimit = newS
         if (pCursor >= activeParticleLimit) pCursor = 0
         if (sCursor >= activeSkidLimit) sCursor = 0
     }
@@ -112,11 +120,12 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
 
     fun step(dt: Float) {
         var alive = 0
-        for (i in 0 until items.size) {
+        val pLimit = activeParticleLimit
+        for (i in 0 until pLimit) {
             val p = items[i]
             if (!p.active) continue
             p.life += dt
-            if (p.life >= p.maxLife || i >= activeParticleLimit) {
+            if (p.life >= p.maxLife) {
                 p.active = false
                 continue
             }
@@ -153,13 +162,10 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
             }
         }
         activeCount = alive
-        for (i in 0 until skids.size) {
+        val sLimit = activeSkidLimit
+        for (i in 0 until sLimit) {
             val sk = skids[i]
             if (!sk.active) continue
-            if (i >= activeSkidLimit) {
-                sk.active = false
-                continue
-            }
             sk.alpha -= dt * 0.024f // Fade smoothly after braking zones & drifts
             if (sk.alpha <= 0f) sk.active = false
         }

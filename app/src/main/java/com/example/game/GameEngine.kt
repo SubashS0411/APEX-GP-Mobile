@@ -100,9 +100,33 @@ class GameEngine(
     var touchHandbrake = false; var touchBoost = false
 
     private var accumulator = 0f
+    private var aiAccum = 0f
     private var hudAccum = 0f
     private var particleAccum = 0f
     private var lastGear = 1
+
+    // Zero-allocation scratch buffer for sorting the 4-car grid
+    private val sortedOrder = ArrayList<Vehicle>(4)
+    private val cachedLapTimes = HashMap<String, List<Float>>(4)
+
+    // In-app 3-minute auto-pilot benchmark state (triggered from Pause menu)
+    var benchActive: Boolean = false
+        private set
+    var benchElapsedSec: Float = 0f
+        private set
+    private var benchFrames = 0
+    private var benchSumMs = 0.0
+    private var benchWorstMs = 0f
+    private var benchOver33 = 0
+    private var benchOver50 = 0
+    private var benchDrawSum = 0L
+    private var benchTriSum = 0L
+    private var benchPeakHeapMb = 0
+    private val benchFrameSamples = FloatArray(12_000)
+    private var benchSampleCount = 0
+    private val _benchSummary = MutableStateFlow<BenchSummary?>(null)
+    val benchSummary: StateFlow<BenchSummary?> = _benchSummary.asStateFlow()
+    private var onBenchComplete: (() -> Unit)? = null
 
     private var fastestLapHolderId = ""
     private var fastestLapSec = 0f
@@ -240,8 +264,10 @@ class GameEngine(
         raceTimeSec = 0f
         phaseTimer = 0f
         accumulator = 0f
+        aiAccum = GameConfig.AI_UPDATE_DT // Evaluate AI immediately on first tick
         hudAccum = 0f
         particleAccum = 0f
+        cachedLapTimes.clear()
         camShake = 0f
         impactFlash = 0f
         cinematicFovPunch = 0f
@@ -411,6 +437,78 @@ class GameEngine(
         showBanner("RESET TO TRACK", false, 1.4f)
     }
 
+    /** Pre-warms transient pools & buffers during the loading phase so first rain/pit/finish never hitches. */
+    fun prewarmPools() {
+        particles.prewarm()
+        sortedOrder.clear()
+        for (c in cars) sortedOrder.add(c)
+        // Touch scenery buckets so class/array pages are warm
+        var count = 0
+        for (bucket in track.sceneryBySample) count += bucket.size
+        if (count < 0) particles.clear()
+    }
+
+    fun startBenchmark(onFinished: (() -> Unit)? = null) {
+        benchActive = true
+        benchElapsedSec = 0f
+        benchFrames = 0
+        benchSumMs = 0.0
+        benchWorstMs = 0f
+        benchOver33 = 0
+        benchOver50 = 0
+        benchDrawSum = 0L
+        benchTriSum = 0L
+        benchPeakHeapMb = 0
+        benchSampleCount = 0
+        _benchSummary.value = null
+        onBenchComplete = onFinished
+        perfMonitor.reset()
+        showPerfOverlay = true
+        paused = false
+        showBanner("3-MIN AUTO BENCHMARK", false, 2.2f)
+        pushHud()
+    }
+
+    fun cancelBenchmark() {
+        if (!benchActive) return
+        benchActive = false
+        touchSteer = 0f; touchThrottle = 0f; touchBrake = 0f; touchBoost = false
+        showBanner("BENCHMARK CANCELLED", false, 1.4f)
+        pushHud()
+    }
+
+    fun clearBenchSummary() {
+        _benchSummary.value = null
+    }
+
+    private fun finishBenchmark() {
+        benchActive = false
+        touchSteer = 0f; touchThrottle = 0f; touchBrake = 0f; touchBoost = false
+        val count = benchFrames.coerceAtLeast(1)
+        val avgMs = (benchSumMs / count).toFloat()
+        val sampleN = benchSampleCount.coerceAtLeast(1)
+        benchFrameSamples.sort(0, benchSampleCount)
+        val p95Ms = benchFrameSamples[((sampleN - 1) * 0.95f).toInt().coerceIn(0, sampleN - 1)]
+        val summary = BenchSummary(
+            elapsedSec = benchElapsedSec,
+            totalFrames = benchFrames,
+            avgFps = if (avgMs > 0.01f) (1000f / avgMs).toInt().coerceIn(1, 120) else 60,
+            avgFrameMs = avgMs,
+            p95FrameMs = p95Ms,
+            worstFrameMs = benchWorstMs,
+            framesOver33ms = benchOver33,
+            framesOver50ms = benchOver50,
+            avgDrawOps = (benchDrawSum / count).toInt(),
+            avgTriangles = (benchTriSum / count).toInt(),
+            peakHeapMb = benchPeakHeapMb,
+            topBottlenecks = perfMonitor.topBottleneckSummary()
+        )
+        _benchSummary.value = summary
+        paused = true
+        onBenchComplete?.invoke()
+        pushHud()
+    }
+
     fun frameStep(rawDt: Float) {
         if (replay.playbackActive) {
             val dt = rawDt.coerceIn(0.001f, GameConfig.MAX_FRAME_DT)
@@ -424,7 +522,7 @@ class GameEngine(
         }
         if (paused) { audio.active = false; return }
         val baseDt = rawDt.coerceIn(0.001f, GameConfig.MAX_FRAME_DT)
-        val dt = if (finishSlowMoTimer > 0f) {
+        val dt = if (finishSlowMoTimer > 0f && !benchActive) {
             finishSlowMoTimer = (finishSlowMoTimer - baseDt).coerceAtLeast(0f)
             baseDt * 0.42f
         } else baseDt
@@ -436,10 +534,30 @@ class GameEngine(
         }
         perfMonitor.activeParticles = particles.activeCount
 
+        if (benchActive) {
+            // Auto-pilot drives playerCar during in-app 3-minute benchmark
+            aiDriver.update(playerCar, cars, playerCar, raceTimeSec, dt, weather)
+            touchSteer = playerCar.input.steer
+            touchThrottle = playerCar.input.throttle
+            touchBrake = playerCar.input.brake
+            touchBoost = playerCar.input.boost
+            touchHandbrake = false
+        }
+
+        // Fixed-timestep loop with hard substep cap & backlog drop to prevent spiral-of-death
         accumulator += dt
-        while (accumulator >= GameConfig.FIXED_DT) {
+        val maxBacklog = GameConfig.FIXED_DT * GameConfig.MAX_SUBSTEPS_PER_FRAME
+        if (accumulator > maxBacklog) {
+            accumulator = maxBacklog
+        }
+        var substeps = 0
+        while (accumulator >= GameConfig.FIXED_DT && substeps < GameConfig.MAX_SUBSTEPS_PER_FRAME) {
             fixedStep(GameConfig.FIXED_DT)
             accumulator -= GameConfig.FIXED_DT
+            substeps++
+        }
+        if (substeps == GameConfig.MAX_SUBSTEPS_PER_FRAME && accumulator > GameConfig.FIXED_DT) {
+            accumulator = 0f
         }
         alpha = (accumulator / GameConfig.FIXED_DT).coerceIn(0f, 1f)
 
@@ -462,12 +580,14 @@ class GameEngine(
         }
 
         // Particles & accumulating skid marks
+        val pStartNs = System.nanoTime()
         particleAccum += dt
         if (particleAccum >= 0.03f) {
             emitParticles()
             particleAccum = 0f
         }
         particles.step(dt)
+        perfMonitor.recordStage(PerfMonitor.PerfStage.PARTICLES, System.nanoTime() - pStartNs)
 
         if (impactFlash > 0f) {
             impactFlash = (impactFlash - dt * 3.8f).coerceAtLeast(0f)
@@ -485,10 +605,43 @@ class GameEngine(
             if (bannerTimer <= 0f) centerBanner = null
         }
 
+        // In-app 3-minute benchmark accumulator
+        if (benchActive) {
+            val rawMs = rawDt * 1000f
+            benchElapsedSec += rawDt
+            benchFrames++
+            benchSumMs += rawMs
+            if (rawMs > benchWorstMs) benchWorstMs = rawMs
+            if (rawMs > 33.33f) benchOver33++
+            if (rawMs > 50f) benchOver50++
+            benchDrawSum += perfMonitor.drawOps.toLong()
+            benchTriSum += perfMonitor.triangles.toLong()
+            if (perfMonitor.heapUsedMb > benchPeakHeapMb) benchPeakHeapMb = perfMonitor.heapUsedMb
+            if (benchSampleCount < benchFrameSamples.size) {
+                benchFrameSamples[benchSampleCount++] = rawMs
+            }
+            if (phase == RacePhase.FINISHED) {
+                // Keep racing seamlessly for the full 180 s window
+                phase = RacePhase.RACING
+                playerCar.finished = false
+                playerCar.lap = 1
+                for (c in cars) {
+                    c.finished = false
+                    c.lap = 1
+                }
+            }
+            if (benchElapsedSec >= BENCH_DURATION_SEC) {
+                finishBenchmark()
+                return
+            }
+        }
+
         hudAccum += dt
         if (hudAccum >= GameConfig.HUD_PUSH_DT) {
             hudAccum = 0f
+            val hStartNs = System.nanoTime()
             pushHud()
+            perfMonitor.recordStage(PerfMonitor.PerfStage.HUD_COMPOSE, System.nanoTime() - hStartNs)
         }
     }
 
@@ -534,12 +687,27 @@ class GameEngine(
             weather.step(10f, dt)
         }
 
-        // Control routing
+        // Control routing: player input every tick; AI decisions throttled to ~30 Hz on all tiers
+        val inputStartNs = System.nanoTime()
+        aiAccum += dt
+        val runAiTick = aiAccum >= GameConfig.AI_UPDATE_DT
+        val aiDt = if (runAiTick) aiAccum else 0f
+        if (runAiTick) aiAccum = 0f
+
+        var aiNs = 0L
         for (car in cars) {
             if (car.isPlayer) {
                 when {
-                    demoMode -> aiDriver.driveAutoCruise(car, 48f)
-                    car.finished -> aiDriver.driveAutoCruise(car, 30f)
+                    demoMode -> if (runAiTick) {
+                        val a0 = System.nanoTime()
+                        aiDriver.driveAutoCruise(car, 48f)
+                        aiNs += System.nanoTime() - a0
+                    }
+                    car.finished -> if (runAiTick) {
+                        val a0 = System.nanoTime()
+                        aiDriver.driveAutoCruise(car, 30f)
+                        aiNs += System.nanoTime() - a0
+                    }
                     car.pitState == PitState.BOXED -> car.input.clear()
                     else -> {
                         val usingTilt = tiltEnabled && abs(touchSteer) < 0.05f
@@ -553,13 +721,20 @@ class GameEngine(
                         car.input.boost = touchBoost
                     }
                 }
-            } else {
+            } else if (runAiTick) {
+                val a0 = System.nanoTime()
                 if (demoMode) aiDriver.driveAutoCruise(car, 46f)
-                else aiDriver.update(car, cars, playerCar, raceTimeSec, dt, weather)
+                else aiDriver.update(car, cars, playerCar, raceTimeSec, aiDt, weather)
+                aiNs += System.nanoTime() - a0
             }
         }
+        val inputElapsed = (System.nanoTime() - inputStartNs) - aiNs
+        if (inputElapsed > 0L) perfMonitor.recordStage(PerfMonitor.PerfStage.INPUT, inputElapsed)
+        if (runAiTick) perfMonitor.recordStage(PerfMonitor.PerfStage.AI, aiNs)
 
+        val physStartNs = System.nanoTime()
         val physPhase = if (demoMode) RacePhase.RACING else phase
+        var raceLogicNs = 0L
         for (car in cars) {
             car.savePrev()
             val prevT = car.trackT
@@ -577,6 +752,7 @@ class GameEngine(
             VehiclePhysics.step(car, track, physPhase, dt, weather.wetness, carAssist, handlingPreset, cars)
 
             if (!demoMode && !car.finished && physPhase != RacePhase.COUNTDOWN) {
+                val r0 = System.nanoTime()
                 val lapDone = checkpoints.update(prevT, car.trackT, car.checkpointMask, car.lastCheckpoint) { m, l ->
                     car.checkpointMask = m; car.lastCheckpoint = l
                 }
@@ -595,18 +771,22 @@ class GameEngine(
                     }
 
                     if (car.lap >= GameConfig.TOTAL_LAPS) {
-                        car.finished = true
-                        car.finishTimeSec = raceTimeSec
-                        if (car.isPlayer) {
-                            phase = RacePhase.FINISHED
-                            finishSlowMoTimer = 2.2f
-                            val sorted = sortedCars()
-                            onPlayerFinished?.invoke(
-                                sorted.map { it.id },
-                                car.finishTimeSec,
-                                if (car.bestLapSec > 0f) car.bestLapSec else lapTime,
-                                fastestLapHolderId
-                            )
+                        if (!benchActive) {
+                            car.finished = true
+                            car.finishTimeSec = raceTimeSec
+                            if (car.isPlayer) {
+                                phase = RacePhase.FINISHED
+                                finishSlowMoTimer = 2.2f
+                                val sorted = sortedCarsInPlace()
+                                onPlayerFinished?.invoke(
+                                    sorted.map { it.id },
+                                    car.finishTimeSec,
+                                    if (car.bestLapSec > 0f) car.bestLapSec else lapTime,
+                                    fastestLapHolderId
+                                )
+                            }
+                        } else {
+                            car.lap = 1
                         }
                     } else {
                         car.lap++
@@ -619,6 +799,7 @@ class GameEngine(
                     car.trackT - 1f
                 } else car.trackT
                 car.totalProgress = (car.lap - 1) + tAdj
+                raceLogicNs += System.nanoTime() - r0
             }
         }
 
@@ -638,15 +819,20 @@ class GameEngine(
                 onImpactHaptic(intensity)
             }
         }
+        val physElapsed = (System.nanoTime() - physStartNs) - raceLogicNs
+        if (physElapsed > 0L) perfMonitor.recordStage(PerfMonitor.PerfStage.PHYSICS, physElapsed)
 
-        // Update live positions & gaps
-        val ordered = sortedCars()
+        // Update live positions & gaps using zero-allocation insertion sort
+        val rLeadStart = System.nanoTime()
+        val ordered = sortedCarsInPlace()
         val leaderProg = ordered.firstOrNull()?.totalProgress ?: 0f
         for (i in ordered.indices) {
             val c = ordered[i]
             c.position = i + 1
             c.gapSeconds = if (i == 0) 0f else (max(0f, leaderProg - c.totalProgress) * track.totalLength) / 62f
         }
+        raceLogicNs += System.nanoTime() - rLeadStart
+        perfMonitor.recordStage(PerfMonitor.PerfStage.RACE_LOGIC, raceLogicNs)
     }
 
     private fun emitParticles() {
@@ -844,13 +1030,27 @@ class GameEngine(
         camShake = max(camShake * shakeDecay, max(playerCar.surfaceShake * 0.28f, speedShake))
     }
 
-    private fun sortedCars(): List<Vehicle> = cars.sortedWith { a, b ->
-        when {
-            a.finished && b.finished -> a.finishTimeSec.compareTo(b.finishTimeSec)
-            a.finished -> -1
-            b.finished -> 1
-            else -> b.totalProgress.compareTo(a.totalProgress)
+    private fun sortedCarsInPlace(): List<Vehicle> {
+        sortedOrder.clear()
+        for (i in cars.indices) sortedOrder.add(cars[i])
+        // Zero-allocation insertion sort for 4 cars
+        for (i in 1 until sortedOrder.size) {
+            val key = sortedOrder[i]
+            var j = i - 1
+            while (j >= 0 && compareCars(sortedOrder[j], key) > 0) {
+                sortedOrder[j + 1] = sortedOrder[j]
+                j--
+            }
+            sortedOrder[j + 1] = key
         }
+        return sortedOrder
+    }
+
+    private fun compareCars(a: Vehicle, b: Vehicle): Int = when {
+        a.finished && b.finished -> a.finishTimeSec.compareTo(b.finishTimeSec)
+        a.finished -> -1
+        b.finished -> 1
+        else -> b.totalProgress.compareTo(a.totalProgress)
     }
 
     private fun showBanner(text: String, purple: Boolean, duration: Float) {
@@ -860,7 +1060,7 @@ class GameEngine(
     }
 
     private fun pushHud() {
-        val ordered = sortedCars()
+        val ordered = sortedCarsInPlace()
         val curLapSec = if (phase == RacePhase.COUNTDOWN) 0f else max(0f, raceTimeSec - playerCar.currentLapStartSec)
         val delta = if (playerCar.bestLapSec > 0f && playerCar.lap > 1) curLapSec - (playerCar.bestLapSec * playerCar.trackT) else 0f
 
@@ -887,12 +1087,16 @@ class GameEngine(
             centerBanner = centerBanner,
             centerBannerPurple = centerBannerPurple,
             leaderboard = ordered.map {
+                val cached = cachedLapTimes[it.id]
+                val laps = if (cached != null && cached.size == it.lapTimes.size) cached else it.lapTimes.toList().also { list ->
+                    cachedLapTimes[it.id] = list
+                }
                 DriverRaceStanding(
                     id = it.id, code = it.code, name = it.name, teamId = it.teamId,
                     colorArgb = it.colorArgb, accentArgb = it.accentArgb, number = it.number,
                     position = it.position, isPlayer = it.isPlayer, gapSeconds = it.gapSeconds,
                     lap = it.lap, finished = it.finished, totalTimeSec = it.finishTimeSec,
-                    bestLapSec = it.bestLapSec, lapTimes = it.lapTimes.toList(),
+                    bestLapSec = it.bestLapSec, lapTimes = laps,
                     tyreCompound = it.tyreCompound,
                     inPit = it.pitState != PitState.ON_TRACK,
                     pitStops = it.pitStopsCompleted
@@ -950,4 +1154,8 @@ class GameEngine(
     }
 
     private data class GridSlot(val team: TeamEntity?, val isPlayer: Boolean, val slot: Int)
+
+    companion object {
+        const val BENCH_DURATION_SEC = 180f
+    }
 }

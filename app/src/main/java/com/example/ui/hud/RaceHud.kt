@@ -113,7 +113,10 @@ fun RaceHud(
     onOpenPhotoMode: () -> Unit,
     onTogglePerfOverlay: () -> Unit,
     onAcceptLowerQuality: (GraphicsQuality) -> Unit,
-    onDismissLowerQuality: () -> Unit
+    onDismissLowerQuality: () -> Unit,
+    benchActive: Boolean = false,
+    benchElapsedSec: Float = 0f,
+    onCancelBenchmark: () -> Unit = {}
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -444,46 +447,19 @@ fun RaceHud(
                 }
             }
 
+            if (benchActive) {
+                BenchRunningPill(
+                    elapsedSec = benchElapsedSec,
+                    onCancel = onCancelBenchmark
+                )
+            }
+
             if (hud.showPerfOverlay) {
-                val memBytes = hud.perf.textureMemoryBytes
-                val memLabel = if (memBytes >= 1_048_576L) {
-                    "%.2fMB".format(memBytes / 1_048_576f)
-                } else {
-                    "${memBytes / 1024L}KB"
-                }
-                val isAuto = hud.perf.autoDetectedQuality == hud.quality
-                val tierLabel = if (isAuto) "${hud.quality.label} AUTO" else hud.quality.label
-                Row(
-                    modifier = Modifier
-                        .testTag("perf_overlay_chip")
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xCC0A0E14))
-                        .border(0.75.dp, AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "${hud.perf.fps} FPS",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = if (hud.perf.fps >= 50) SignalGreen else if (hud.perf.fps >= 38) SignalGold else RacingRed,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp
-                        )
-                    )
-                    Text("%.2fx".format(hud.perf.dynamicScale), style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontSize = 8.sp))
-                    Text("DRW ${hud.perf.drawOps}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
-                    Text("TRI ${hud.perf.triangles}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
-                    Text("MEM $memLabel", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
-                    Text(
-                        when {
-                            hud.perf.batterySaverActive -> "30 BAT"
-                            hud.perf.effectiveFpsCap == 30 -> "30 CAP"
-                            else -> tierLabel
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontSize = 8.sp)
-                    )
-                }
+                PerfOverlayPanel(
+                    perf = hud.perf,
+                    quality = hud.quality,
+                    onDismiss = onTogglePerfOverlay
+                )
                 PhysicsDebugCard(telemetry = hud.telemetry)
             }
 

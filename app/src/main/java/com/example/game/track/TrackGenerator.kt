@@ -85,6 +85,8 @@ class TrackGenerator(val definition: CircuitDefinition) {
     val samples: Array<TrackSample>
     val totalLength: Float
     val scenery: List<SceneryProp>
+    /** O(1) lookup bucket indexed by sampleIndex so rendering never scans all scenery per segment. */
+    val sceneryBySample: Array<Array<SceneryProp>>
     val boundsMinX: Float
     val boundsMaxX: Float
     val boundsMinZ: Float
@@ -173,6 +175,34 @@ class TrackGenerator(val definition: CircuitDefinition) {
             )
         }
         scenery = buildScenery()
+        sceneryBySample = bucketScenery(n, scenery)
+    }
+
+    private fun bucketScenery(sampleCount: Int, all: List<SceneryProp>): Array<Array<SceneryProp>> {
+        val counts = IntArray(sampleCount)
+        for (i in all.indices) {
+            val si = all[i].sampleIndex
+            if (si in 0 until sampleCount) counts[si]++
+        }
+        val buckets = Array(sampleCount) { i ->
+            val c = counts[i]
+            if (c == 0) EMPTY_PROPS else arrayOfNulls<SceneryProp>(c)
+        }
+        val cursors = IntArray(sampleCount)
+        for (i in all.indices) {
+            val p = all[i]
+            val si = p.sampleIndex
+            if (si in 0 until sampleCount) {
+                @Suppress("UNCHECKED_CAST")
+                (buckets[si] as Array<SceneryProp?>)[cursors[si]++] = p
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        return buckets as Array<Array<SceneryProp>>
+    }
+
+    companion object {
+        private val EMPTY_PROPS: Array<SceneryProp> = emptyArray()
     }
 
     private fun catmullRom(p0: Float, p1: Float, p2: Float, p3: Float, t: Float): Float {

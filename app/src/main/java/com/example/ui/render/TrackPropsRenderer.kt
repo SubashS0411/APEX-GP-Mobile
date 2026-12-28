@@ -40,6 +40,13 @@ object TrackPropsRenderer {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
+    private val floodColorStops = listOf(Color(0xDDFFF8DC), Color(0x44FFE5A3), Color.Transparent)
+    private var cachedFloodGlow: Brush? = null
+    private var cachedFloodRadius = -1f
+    private var cachedFloodCx = Float.NaN
+    private var cachedFloodCy = Float.NaN
+    private val crowdRowDay = Color(0xFF475569)
+    private val crowdRowNight = Color(0xC6334155)
 
     fun drawPropsForSegment(
         scope: DrawScope,
@@ -57,11 +64,13 @@ object TrackPropsRenderer {
         statsOut: IntArray,
         fogDensity: Float = 0.0068f
     ) {
-        val list = track.scenery
+        val buckets = track.sceneryBySample
+        if (idx !in buckets.indices) return
+        val bucket = buckets[idx]
+        if (bucket.isEmpty()) return
         val treeStride = quality.treeStride
-        for (pIndex in list.indices) {
-            val p = list[pIndex]
-            if (p.sampleIndex != idx) continue
+        for (pIndex in bucket.indices) {
+            val p = bucket[pIndex]
 
             // Quality-based culling
             if (quality == GraphicsQuality.LOW) {
@@ -69,14 +78,14 @@ object TrackPropsRenderer {
                     SceneryKind.BUSH, SceneryKind.ROCK, SceneryKind.HAY_BALE, SceneryKind.PARKING_LOT,
                     SceneryKind.CATCH_FENCE, SceneryKind.TV_TOWER, SceneryKind.GARAGE_DOOR -> continue
                     SceneryKind.TREE_PINE, SceneryKind.TREE_OAK, SceneryKind.TREE_CYPRESS ->
-                        if ((pIndex % treeStride) != 0) continue
+                        if ((idx % treeStride) != 0) continue
                     else -> Unit
                 }
             } else if (quality == GraphicsQuality.MEDIUM) {
                 when (p.kind) {
                     SceneryKind.TREE_PINE, SceneryKind.TREE_OAK, SceneryKind.TREE_CYPRESS ->
-                        if ((pIndex % treeStride) != 0) continue
-                    SceneryKind.BUSH -> if ((pIndex % 2) != 0) continue
+                        if ((idx % treeStride) != 0) continue
+                    SceneryKind.BUSH -> if ((idx % 2) != 0) continue
                     else -> Unit
                 }
             }
@@ -183,18 +192,30 @@ object TrackPropsRenderer {
                     drawRect(Color(0xFF0E131B), Offset(px - gw * 0.52f, py - gh * 1.01f), Size(gw * 1.04f, gh * 0.06f))
                     drawRect(Color(0xFFE2E8F0), Offset(px - gw * 0.54f, py - gh * 1.17f), Size(gw * 1.08f, gh * 0.16f))
                     drawRect(Color(sponsors.getOrElse(p.colorIndex) { 0xFF00E5FFL }), Offset(px - gw * 0.54f, py - gh * 1.05f), Size(gw * 1.08f, gh * 0.055f))
-                    // Tiered crowd rows with idle animation ONLY on near sections (gw > 72f)
+                    // Tiered crowd rows: full animated spectators ONLY when close (gw > 96f), batched row strips when mid/far
                     val rows = quality.crowdDensity
-                    val animateCrowd = gw > 72f
+                    val animateCrowd = gw > 96f
                     val wave = if (animateCrowd) sin(timeSec * 3.8f + p.sampleIndex) * 2.2f else 0f
-                    for (r in 0 until rows) {
-                        val ry = py - gh * (0.20f + r * 0.155f)
-                        val cols = (gw / (if (quality == GraphicsQuality.ULTRA) 7f else 10f)).toInt().coerceIn(3, 28)
+                    val crowdAlpha = if (atm.isNight) 0.78f else 0.94f
+                    if (animateCrowd) {
+                        val cols = (gw / (if (quality == GraphicsQuality.ULTRA) 9f else 12f)).toInt().coerceIn(4, 22)
                         val cellW = (gw * 0.92f) / cols
-                        for (c in 0 until cols) {
-                            val col = crowdPalette[(c * 3 + r * 5 + p.colorIndex) % crowdPalette.size]
-                            val bob = if (animateCrowd && ((c + r) % 3 == 0)) wave * (0.6f + (r % 2) * 0.4f) else 0f
-                            drawRect(col.copy(alpha = if (atm.isNight) 0.78f else 0.94f), Offset(px - gw * 0.46f + c * cellW, ry + bob), Size(cellW * 0.72f, gh * 0.10f))
+                        for (r in 0 until rows) {
+                            val ry = py - gh * (0.20f + r * 0.155f)
+                            for (c in 0 until cols) {
+                                val col = crowdPalette[(c * 3 + r * 5 + p.colorIndex) % crowdPalette.size]
+                                val bob = if ((c + r) % 3 == 0) wave * (0.6f + (r % 2) * 0.4f) else 0f
+                                drawRect(col.copy(alpha = crowdAlpha), Offset(px - gw * 0.46f + c * cellW, ry + bob), Size(cellW * 0.72f, gh * 0.10f))
+                            }
+                        }
+                    } else {
+                        val baseStrip = if (atm.isNight) crowdRowNight else crowdRowDay
+                        for (r in 0 until rows) {
+                            val ry = py - gh * (0.20f + r * 0.155f)
+                            drawRect(baseStrip, Offset(px - gw * 0.46f, ry), Size(gw * 0.92f, gh * 0.10f))
+                            val accentCol = crowdPalette[(r * 2 + p.colorIndex) % crowdPalette.size]
+                            drawRect(accentCol.copy(alpha = crowdAlpha * 0.65f), Offset(px - gw * 0.36f, ry), Size(gw * 0.28f, gh * 0.10f))
+                            drawRect(crowdPalette[(r * 3 + 1 + p.colorIndex) % crowdPalette.size].copy(alpha = crowdAlpha * 0.65f), Offset(px + gw * 0.08f, ry), Size(gw * 0.28f, gh * 0.10f))
                         }
                     }
                     // Steel truss support columns & angled side wing braces
@@ -268,12 +289,12 @@ object TrackPropsRenderer {
                         drawRect(Color(0x2800E5FF), Offset(px - bw * 0.56f, py - bh * 2.08f), Size(bw * 1.12f, bh * 1.16f))
                     }
                     drawRect(Color(0xFF090D14), Offset(px - bw * 0.5f, py - bh * 2.0f), Size(bw, bh))
-                    val bannerBmp = if (bw > 28f) TrackTextureCache.getLedBannerBitmap() else null
-                    if (bannerBmp != null) {
+                    val bannerImg = if (bw > 28f) TrackTextureCache.getLedBannerImageBitmap() else null
+                    if (bannerImg != null) {
                         drawImage(
-                            image = bannerBmp.asImageBitmap(),
+                            image = bannerImg,
                             srcOffset = IntOffset.Zero,
-                            srcSize = IntSize(bannerBmp.width, bannerBmp.height),
+                            srcSize = IntSize(bannerImg.width, bannerImg.height),
                             dstOffset = IntOffset((px - bw * 0.48f).toInt(), (py - bh * 1.96f).toInt()),
                             dstSize = IntSize((bw * 0.96f).toInt().coerceAtLeast(1), (bh * 0.24f).toInt().coerceAtLeast(1))
                         )
@@ -399,12 +420,12 @@ object TrackPropsRenderer {
                     if (atm.floodlightsOn) {
                         drawRect(col.copy(alpha = 0.28f), Offset(px - bw * 0.58f, py - bh * 1.65f), Size(bw * 1.16f, bh * 1.32f))
                     }
-                    val bmp = if (bw > 24f) TrackTextureCache.getBillboardBitmap(p.colorIndex, sponsorArgb) else null
-                    if (bmp != null) {
+                    val bmpImg = if (bw > 24f) TrackTextureCache.getBillboardImageBitmap(p.colorIndex, sponsorArgb) else null
+                    if (bmpImg != null) {
                         drawImage(
-                            image = bmp.asImageBitmap(),
+                            image = bmpImg,
                             srcOffset = IntOffset.Zero,
-                            srcSize = IntSize(bmp.width, bmp.height),
+                            srcSize = IntSize(bmpImg.width, bmpImg.height),
                             dstOffset = IntOffset((px - bw * 0.5f).toInt(), (py - bh * 1.5f).toInt()),
                             dstSize = IntSize(bw.toInt().coerceAtLeast(1), bh.toInt().coerceAtLeast(1))
                         )
@@ -434,10 +455,16 @@ object TrackPropsRenderer {
                         // Soft bloom glare halo ONLY on High / Ultra
                         if (quality.postFxEnabled) {
                             val r = (lh * 0.66f).coerceIn(12f, 165f)
-                            drawCircle(
-                                Brush.radialGradient(listOf(Color(0xDDFFF8DC), Color(0x44FFE5A3), Color.Transparent), Offset(px, py - lh * 0.96f), r),
-                                r, Offset(px, py - lh * 0.96f)
-                            )
+                            val fCy = py - lh * 0.96f
+                            if (cachedFloodGlow == null || kotlin.math.abs(cachedFloodRadius - r) > 4f ||
+                                kotlin.math.abs(cachedFloodCx - px) > 3f || kotlin.math.abs(cachedFloodCy - fCy) > 3f
+                            ) {
+                                cachedFloodRadius = r
+                                cachedFloodCx = px
+                                cachedFloodCy = fCy
+                                cachedFloodGlow = Brush.radialGradient(floodColorStops, Offset(px, fCy), r)
+                            }
+                            drawCircle(cachedFloodGlow!!, r, Offset(px, fCy))
                         } else {
                             drawCircle(Color(0xCCFFF8DC), (lh * 0.14f).coerceIn(3f, 16f), Offset(px, py - lh * 0.96f))
                         }

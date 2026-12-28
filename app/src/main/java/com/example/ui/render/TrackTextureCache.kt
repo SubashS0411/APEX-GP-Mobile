@@ -7,6 +7,8 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.game.GraphicsQuality
 import java.io.File
 import java.io.FileOutputStream
@@ -32,7 +34,12 @@ object TrackTextureCache {
     private var qualityScale: Float = 1.0f
     private var activeScaleTag: String = "h"
     private val billboardBitmaps = HashMap<Int, Bitmap>(6)
+    private val billboardImageBitmaps = HashMap<Int, ImageBitmap>(6)
     private var ledBannerBitmap: Bitmap? = null
+    private var ledBannerImageBitmap: ImageBitmap? = null
+
+    val textureCount: Int
+        get() = billboardBitmaps.size + (if (ledBannerBitmap != null) 1 else 0)
 
     fun setCacheDir(dir: File?) {
         cacheDir = dir?.apply { if (!exists()) mkdirs() }
@@ -118,10 +125,18 @@ object TrackTextureCache {
             c.drawText(sponsorName(key), w * 0.5f, h * 0.68f, txt)
             if (file != null) saveBitmapQuietly(bmp, file)
             billboardBitmaps[key] = bmp
+            billboardImageBitmaps[key] = bmp.asImageBitmap()
             bmp
         } catch (_: Throwable) {
             null
         }
+    }
+
+    fun getBillboardImageBitmap(index: Int, accentArgb: Long): ImageBitmap? {
+        val key = (((index % fictionalSponsors.size) + fictionalSponsors.size) % fictionalSponsors.size)
+        billboardImageBitmaps[key]?.let { return it }
+        val bmp = getBillboardBitmap(index, accentArgb) ?: return null
+        return billboardImageBitmaps.getOrPut(key) { bmp.asImageBitmap() }
     }
 
     fun getLedBannerBitmap(): Bitmap? {
@@ -151,10 +166,17 @@ object TrackTextureCache {
             c.drawText("APEX GP · LIVE", w * 0.5f, h * 0.63f, txt)
             if (file != null) saveBitmapQuietly(bmp, file)
             ledBannerBitmap = bmp
+            ledBannerImageBitmap = bmp.asImageBitmap()
             bmp
         } catch (_: Throwable) {
             null
         }
+    }
+
+    fun getLedBannerImageBitmap(): ImageBitmap? {
+        ledBannerImageBitmap?.let { return it }
+        val bmp = getLedBannerBitmap() ?: return null
+        return bmp.asImageBitmap().also { ledBannerImageBitmap = it }
     }
 
     private fun saveBitmapQuietly(bmp: Bitmap, file: File) {
@@ -172,8 +194,10 @@ object TrackTextureCache {
             if (!bmp.isRecycled) bmp.recycle()
         }
         billboardBitmaps.clear()
+        billboardImageBitmaps.clear()
         ledBannerBitmap?.let { if (!it.isRecycled) it.recycle() }
         ledBannerBitmap = null
+        ledBannerImageBitmap = null
     }
 
     private fun darken(argb: Int, factor: Float): Int {

@@ -34,6 +34,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -42,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.game.AppScreen
 import com.example.game.CameraMode
+import com.example.ui.hud.BenchSummaryDialog
 import com.example.ui.hud.PhotoModeOverlay
 import com.example.ui.hud.RaceHud
 import com.example.ui.hud.ReplayOverlay
@@ -76,9 +78,12 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     val statusToast by vm.statusToast.collectAsStateWithLifecycle()
     val photoMode by vm.photoMode.collectAsStateWithLifecycle()
     val replayMode by vm.replayMode.collectAsStateWithLifecycle()
+    val benchSummary by vm.engine.benchSummary.collectAsStateWithLifecycle()
 
     val renderer = remember { TrackRenderer() }
     val view = LocalView.current
+    val density = LocalDensity.current.density
+    vm.engine.perfMonitor.pixelRatio = density
     val uiScope = rememberCoroutineScope()
     var frameNanos by remember { mutableLongStateOf(0L) }
     var steerLeftHeld by remember { mutableLongStateOf(0L) }
@@ -361,7 +366,10 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 },
                 onTogglePerfOverlay = { vm.togglePerfOverlay() },
                 onAcceptLowerQuality = { vm.setQuality(it) },
-                onDismissLowerQuality = { vm.dismissLowerQualitySuggestion() }
+                onDismissLowerQuality = { vm.dismissLowerQualitySuggestion() },
+                benchActive = vm.engine.benchActive,
+                benchElapsedSec = vm.engine.benchElapsedSec,
+                onCancelBenchmark = { vm.cancelBenchmark() }
             )
 
             AppScreen.PAUSED -> PauseMenu(
@@ -395,7 +403,8 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 handlingPreset = hud.handlingPreset,
                 steerControlMode = hud.steerControlMode,
                 onCycleHandlingPreset = { vm.cycleHandlingPreset() },
-                onCycleSteerControlMode = { vm.cycleSteerControlMode() }
+                onCycleSteerControlMode = { vm.cycleSteerControlMode() },
+                onStartBenchmark = { vm.startThreeMinBenchmark() }
             )
 
             AppScreen.RESULTS -> ResultsScreen(
@@ -409,6 +418,13 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                     if (hud.isCareerRace) vm.openCareerHub() else vm.returnToIntro()
                 },
                 onWatchReplay = if (vm.engine.replay.frameCount >= 2) { { vm.enterReplay() } } else null
+            )
+        }
+
+        benchSummary?.let { summary ->
+            BenchSummaryDialog(
+                summary = summary,
+                onDismiss = { vm.clearBenchSummary() }
             )
         }
     }

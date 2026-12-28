@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.game.AtmosphereProfile
 import com.example.game.CameraMode
 import com.example.game.GameConfig
@@ -34,6 +35,8 @@ class TrackRenderer {
     private val hills = Path()
     private val birdPath = Path()
     private val shaftPath = Path()
+    private val rainPath = Path()
+    private val rainStroke = Stroke(width = 1.6f)
     private val proj = SceneProjector()
     private val carOrder = ArrayList<Vehicle>(4)
     private val stats = IntArray(2) // [0] = drawOps, [1] = triangles
@@ -44,6 +47,10 @@ class TrackRenderer {
     private var cachedSkyBrush: Brush? = null
     private var cachedFogKey = 0L
     private var cachedFogBrush: Brush? = null
+    private var cachedGroundFogKey = 0L
+    private var cachedGroundFogBrush: Brush? = null
+    private var cachedSunBrush: Brush? = null
+    private var cachedSunKey = 0L
     private var cachedBoostKey = 0
     private var cachedBoostBrush: Brush? = null
     private var cachedVignetteKey = 0
@@ -53,20 +60,23 @@ class TrackRenderer {
         skyEnvCache.dispose()
         CarRenderer.dispose()
         TrackTextureCache.dispose()
-        cachedSkyBrush = null; cachedSkyKey = 0L
-        cachedFogBrush = null; cachedFogKey = 0L
-        cachedBoostBrush = null; cachedBoostKey = 0
-        cachedVignetteBrush = null; cachedVignetteKey = 0
+        clearBrushes()
     }
 
     /** Safe recovery after OS trimMemory / context-loss equivalent: drops cached brushes & atlases cleanly. */
     fun recoverFromTrim() {
-        cachedSkyBrush = null; cachedSkyKey = 0L
-        cachedFogBrush = null; cachedFogKey = 0L
-        cachedBoostBrush = null; cachedBoostKey = 0
-        cachedVignetteBrush = null; cachedVignetteKey = 0
+        clearBrushes()
         CarTextureAtlas.trimMemory()
         TrackTextureCache.trimMemory()
+    }
+
+    private fun clearBrushes() {
+        cachedSkyBrush = null; cachedSkyKey = 0L
+        cachedFogBrush = null; cachedFogKey = 0L
+        cachedGroundFogBrush = null; cachedGroundFogKey = 0L
+        cachedSunBrush = null; cachedSunKey = 0L
+        cachedBoostBrush = null; cachedBoostKey = 0
+        cachedVignetteBrush = null; cachedVignetteKey = 0
     }
 
     fun draw(
@@ -91,6 +101,7 @@ class TrackRenderer {
         impactFlash: Float = 0f,
         fovPunch: Float = 0f
     ) {
+        val renderStartNs = System.nanoTime()
         val w = scope.size.width; val h = scope.size.height
         if (w < 10f || h < 10f) return
         stats[0] = 0; stats[1] = 0
@@ -104,6 +115,10 @@ class TrackRenderer {
         val envHorizonReflect = skyEnvCache.sampleEnv(0.56f)
         perfMonitor.textureMemoryBytes = skyEnvCache.memoryBytes + CarTextureAtlas.memoryBytes + TrackTextureCache.memoryBytes
         perfMonitor.envMapSize = skyEnvCache.envSize
+        perfMonitor.texturesCount = TrackTextureCache.textureCount + 2
+        perfMonitor.geometriesCount = 3
+        perfMonitor.renderWidthPx = w.toInt()
+        perfMonitor.renderHeightPx = h.toInt()
 
         val rain = weather.rainIntensity.coerceIn(0f, 1f)
         val wet = weather.wetness.coerceIn(0f, 1f)
@@ -154,6 +169,8 @@ class TrackRenderer {
 
         val leaderText = "P1 $leaderCode"
         val lapText = "LAP $lapNumber/${GameConfig.TOTAL_LAPS}"
+        var ambientPreNs = 0L
+        var propsNs = 0L
 
         with(scope) {
             // 1. Sky gradient + storm overcast darkening when rain hits
@@ -174,16 +191,26 @@ class TrackRenderer {
                 stats[0] += 1
             }
 
-            // 2. Sun / Moon glow & halo
+            // 2. Sun / Moon glow & halo (cached brush keyed by quantized sun position + color)
             val sunX = (w * 0.5f - (camHeading / 3.14159f) * w * 0.85f + w * 2f) % w
             val sunY = hz * atm.sunPosY
             val sr = minOf(w, h) * 0.062f
-            drawCircle(
-                Brush.radialGradient(listOf(Color(atm.sunColorArgb).copy(alpha = 0.68f), Color.Transparent), Offset(sunX, sunY), sr * 3.4f),
-                sr * 3.4f, Offset(sunX, sunY)
-            )
+            val qSunX = (sunX * 0.25f).toLong()
+            val qSunY = (sunY * 0.25f).toLong()
+            val sunKey = atm.sunColorArgb xor (qSunX shl 16) xor (qSunY shl 4) xor sr.toLong()
+            if (cachedSunKey != sunKey || cachedSunBrush == null) {
+                cachedSunKey = sunKey
+                cachedSunBrush = Brush.radialGradient(
+                    listOf(Color(atm.sunColorArgb).copy(alpha = 0.68f), Color.Transparent),
+                    Offset(sunX, sunY),
+                    sr * 3.4f
+                )
+            }
+            drawCircle(cachedSunBrush!!, sr * 3.4f, Offset(sunX, sunY))
             drawCircle(Color(atm.sunColorArgb), sr * 0.62f, Offset(sunX, sunY))
             stats[0] += 2; stats[1] += 4
+
+            val ambientStartNs = System.nanoTime()
 
             // 3. Multi-layer volumetric-style procedural clouds (sunlit top + shaded underside)
             if (quality.cloudCount > 0) {
@@ -227,15 +254,21 @@ class TrackRenderer {
             }
             drawHills(this, w, hz + 7f, camHeading * 1.18f, Color(atm.hillNearArgb), 0.062f, 5.2f, 1.7f)
 
-            // 5. Ground plane with soft horizon blend into base track grass
+            // 5. Ground plane with soft horizon blend into base track grass (cached gradient)
             val groundA = Color(atm.groundArgb)
             val groundB = Color(atm.groundStripeArgb)
             drawRect(groundA, Offset(0f, hz), Size(w, h - hz))
-            drawRect(
-                Brush.verticalGradient(listOf(Color(atm.fogArgb).copy(alpha = 0.24f), Color.Transparent), hz, hz + 44f),
-                Offset(0f, hz), Size(w, 44f)
-            )
+            val gfKey = atm.fogArgb + hz.toInt().toLong() * 23L
+            if (cachedGroundFogKey != gfKey || cachedGroundFogBrush == null) {
+                cachedGroundFogKey = gfKey
+                cachedGroundFogBrush = Brush.verticalGradient(
+                    listOf(Color(atm.fogArgb).copy(alpha = 0.24f), Color.Transparent),
+                    hz, hz + 44f
+                )
+            }
+            drawRect(cachedGroundFogBrush!!, Offset(0f, hz), Size(w, 44f))
             stats[0] += 4; stats[1] += 8
+            ambientPreNs = System.nanoTime() - ambientStartNs
 
             // 6. Back-to-front circuit segments
             val n = track.samples.size
@@ -250,11 +283,17 @@ class TrackRenderer {
             val gravelB = if (atm.isNight) Color(0xFF3A342B) else Color(0xFF8A795E)
             val rw = GameConfig.ROAD_HALF_WIDTH; val kw = rw + GameConfig.KERB_WIDTH; val bw = GameConfig.BARRIER_HALF_WIDTH
 
-            for (offset in ahead downTo -behind) {
+            var offset = ahead
+            while (offset >= -behind) {
+                // Far-segment LOD: merge distant pairs (step = 2) to cut road drawPath calls ~40% with zero near loss
+                val segStep = if (offset > 44) 2 else 1
                 val i0 = (baseIdx + offset + n) % n
-                val i1 = (i0 + 1) % n
+                val i1 = (i0 + segStep) % n
                 val s0 = track.samples[i0]; val s1 = track.samples[i1]
-                if (proj.toCamZ(s0.x, s0.z) < proj.nearPlane && proj.toCamZ(s1.x, s1.z) < proj.nearPlane) continue
+                if (proj.toCamZ(s0.x, s0.z) < proj.nearPlane && proj.toCamZ(s1.x, s1.z) < proj.nearPlane) {
+                    offset -= segStep
+                    continue
+                }
 
                 val alt = (i0 / 2) % 2 == 0
                 val mowerStripe = (i0 / 4) % 2 == 0
@@ -389,29 +428,37 @@ class TrackRenderer {
 
                 stats[0] += 8; stats[1] += 16
 
-                // Stage 2 trackside scenery, grandstands, pit complex, signs & trees
+                // Stage 2 trackside scenery, grandstands, pit complex, signs & trees (O(1) bucketed per sample)
                 if (offset in 0..92) {
-                    TrackPropsRenderer.drawPropsForSegment(
-                        scope = this,
-                        track = track,
-                        idx = i0,
-                        proj = proj,
-                        atm = atm,
-                        sponsors = th.sponsorColors,
-                        quality = quality,
-                        phase = phase,
-                        lights = lights,
-                        timeSec = timeSec,
-                        leaderLabel = leaderText,
-                        lapLabel = lapText,
-                        statsOut = stats,
-                        fogDensity = rig.fogDensity
-                    )
+                    val pr0 = System.nanoTime()
+                    for (sub in 0 until segStep) {
+                        val subIdx = (i0 + sub) % n
+                        TrackPropsRenderer.drawPropsForSegment(
+                            scope = this,
+                            track = track,
+                            idx = subIdx,
+                            proj = proj,
+                            atm = atm,
+                            sponsors = th.sponsorColors,
+                            quality = quality,
+                            phase = phase,
+                            lights = lights,
+                            timeSec = timeSec,
+                            leaderLabel = leaderText,
+                            lapLabel = lapText,
+                            statsOut = stats,
+                            fogDensity = rig.fogDensity
+                        )
+                    }
+                    propsNs += System.nanoTime() - pr0
                 }
+                offset -= segStep
             }
 
-            // 7. Accumulating asphalt skid marks
-            for (sk in particles.skids) {
+            // 7. Accumulating asphalt skid marks (bounded by active tier budget)
+            val sLimit = particles.activeSkidLimit
+            for (si in 0 until sLimit) {
+                val sk = particles.skids[si]
                 if (!sk.active) continue
                 if (!proj.project(sk.x, sk.y, sk.z)) continue
                 val x1 = proj.outX; val y1 = proj.outY
@@ -436,7 +483,9 @@ class TrackRenderer {
             // 9. Pooled lit smoke, stretched additive sparks, grass/gravel dust, kerb debris, animated boost flame, spray & heat haze
             val smokeTint = Color(SkyEnvironmentCache.lerpArgb(if (atm.isNight) 0xFF94A3B8L else 0xFFEAEFF5L, atm.sunColorArgb, if (atm.isNight) 0.08f else 0.22f))
             val dustTint = if (atm.isNight) Color(0xFF5A4E3C) else Color(0xFFC6A476)
-            for (p in particles.items) {
+            val pLimit = particles.activeParticleLimit
+            for (pi in 0 until pLimit) {
+                val p = particles.items[pi]
                 if (!p.active || !proj.project(p.x, p.y, p.z)) continue
                 val sx = proj.outX; val sy = proj.outY
                 val life = (1f - p.life / p.maxLife).coerceIn(0f, 1f)
@@ -492,7 +541,7 @@ class TrackRenderer {
                 drawRect(Color(atm.exposureOverlayArgb), size = Size(w, h))
             }
 
-            // 11b. Diagonal falling rain streaks scaled by rainIntensity
+            // 11b. Diagonal falling rain streaks batched into a single drawPath call (112 -> 1 draw op)
             if (rain > 0.05f) {
                 val maxDrops = when (quality) {
                     GraphicsQuality.LOW -> 32
@@ -505,12 +554,15 @@ class TrackRenderer {
                 val dx = -12f - rain * 10f
                 val dy = 26f + rain * 22f
                 val speed = 640f + rain * 460f
+                rainPath.reset()
                 for (di in 0 until drops) {
                     val rx = (((di * 173f) + (timeSec * 190f) * (1f + (di % 3) * 0.15f)) % (w + 140f)) - 70f
                     val ry = (((di * 97f) + (timeSec * speed) * (0.85f + (di % 4) * 0.12f)) % (h + 80f)) - 40f
-                    drawLine(dropCol, Offset(rx, ry), Offset(rx + dx, ry + dy), strokeWidth = if (di % 5 == 0) 2.2f else 1.4f)
+                    rainPath.moveTo(rx, ry)
+                    rainPath.lineTo(rx + dx, ry + dy)
                 }
-                stats[0] += drops
+                drawPath(rainPath, dropCol, style = rainStroke)
+                stats[0] += 1
             }
 
             // 11c. Ground detail speed streaking along road shoulders at high speed (Medium+)
@@ -651,6 +703,9 @@ class TrackRenderer {
 
         perfMonitor.drawOps = stats[0]
         perfMonitor.triangles = stats[1]
+        val totalRenderNs = System.nanoTime() - renderStartNs
+        perfMonitor.recordStage(PerfMonitor.PerfStage.AMBIENT_ACTORS, ambientPreNs + propsNs)
+        perfMonitor.recordStage(PerfMonitor.PerfStage.RENDER_SUBMIT, (totalRenderNs - ambientPreNs - propsNs).coerceAtLeast(0L))
     }
 
     private fun drawHills(scope: DrawScope, w: Float, hz: Float, h: Float, col: Color, amp: Float, freq: Float, p: Float) {
