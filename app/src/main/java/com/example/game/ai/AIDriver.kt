@@ -56,14 +56,41 @@ class AIDriver(private val track: TrackGenerator) {
         }
     }
 
-    fun update(car: Vehicle, cars: List<Vehicle>, player: Vehicle, raceTimeSec: Float, dt: Float) {
+    fun update(
+        car: Vehicle,
+        cars: List<Vehicle>,
+        player: Vehicle,
+        raceTimeSec: Float,
+        dt: Float,
+        weather: com.example.game.WeatherSystem? = null
+    ) {
         if (car.finished) {
             driveAutoCruise(car, 26f)
             return
         }
+        if (car.pitState == com.example.game.PitState.BOXED) {
+            car.input.clear()
+            return
+        }
+
+        // Smart AI pit strategy: check if compound mismatches track wetness with staggered delay
+        if (weather != null && !car.aiWantsPit && car.lap < com.example.game.GameConfig.TOTAL_LAPS) {
+            val rec = weather.recommendedCompound()
+            val mismatch = rec != car.tyreCompound &&
+                (weather.wetness >= 0.34f || (car.tyreCompound == com.example.game.TyreCompound.INTERMEDIATE && weather.wetness <= 0.12f))
+            if (mismatch) {
+                car.aiPitDelaySec += dt
+                if (car.aiPitDelaySec >= 2.0f + (car.number % 3) * 1.4f) {
+                    car.aiWantsPit = true
+                    car.aiPitDelaySec = 0f
+                }
+            } else {
+                car.aiPitDelaySec = 0f
+            }
+        }
 
         // Stuck-car protection: respawn cleanly on racing line if near zero for 3 seconds
-        if (raceTimeSec > 3.5f && car.speed < GameConfig.AI_STUCK_SPEED) {
+        if (raceTimeSec > 3.5f && car.speed < GameConfig.AI_STUCK_SPEED && car.pitState == com.example.game.PitState.ON_TRACK) {
             car.aiStuckTimer += dt
             if (car.aiStuckTimer >= GameConfig.AI_STUCK_RESPAWN_SEC) {
                 val sp = track.samples[car.trackIndex]
@@ -75,24 +102,32 @@ class AIDriver(private val track: TrackGenerator) {
             car.aiStuckTimer = 0f
         }
 
-        // Subtle lateral variation per car and per lap so AI never forms a rigid train
+        // Steer into pit lane corridor along straight when pitting
+        val enteringPit = (car.aiWantsPit && car.trackT >= GameConfig.PIT_LANE_ENTRY_T - 0.04f) ||
+            car.pitState == com.example.game.PitState.IN_LANE
         val lapWave = sin(car.lap * 1.7f + car.aiLaneSeed * 3.1f) * 1.6f
-        var desiredLat = (optimalOffset[car.trackIndex] + lapWave).coerceIn(-5.2f, 5.2f)
+        var desiredLat = if (enteringPit) {
+            GameConfig.PIT_BOX_TARGET_LAT
+        } else {
+            (optimalOffset[car.trackIndex] + lapWave).coerceIn(-5.2f, 5.2f)
+        }
 
         // Simple overtaking/avoidance around cars directly ahead
-        val len = track.totalLength
-        for (other in cars) {
-            if (other === car) continue
-            var ds = other.trackS - car.trackS
-            if (ds < -len * 0.5f) ds += len
-            if (ds > len * 0.5f) ds -= len
-            if (ds in 2f..20f && abs(other.lateralOffset - car.lateralOffset) < 2.8f) {
-                desiredLat = if (other.lateralOffset > 0f) other.lateralOffset - 3.2f else other.lateralOffset + 3.2f
-                desiredLat = desiredLat.coerceIn(-5.2f, 5.2f)
+        if (!enteringPit) {
+            val len = track.totalLength
+            for (other in cars) {
+                if (other === car || other.pitState != com.example.game.PitState.ON_TRACK) continue
+                var ds = other.trackS - car.trackS
+                if (ds < -len * 0.5f) ds += len
+                if (ds > len * 0.5f) ds -= len
+                if (ds in 2f..20f && abs(other.lateralOffset - car.lateralOffset) < 2.8f) {
+                    desiredLat = if (other.lateralOffset > 0f) other.lateralOffset - 3.2f else other.lateralOffset + 3.2f
+                    desiredLat = desiredLat.coerceIn(-5.2f, 5.2f)
+                }
             }
         }
 
-        car.aiBlendedLat += (desiredLat - car.aiBlendedLat) * min(1f, 3.8f * dt)
+        car.aiBlendedLat += (desiredLat - car.aiBlendedLat) * min(1f, (if (enteringPit) 5.5f else 3.8f) * dt)
 
         val spdNorm = (car.speed / GameConfig.BASE_TOP_SPEED).coerceIn(0f, 1f)
         val lookM = GameConfig.AI_LOOKAHEAD_MIN + (GameConfig.AI_LOOKAHEAD_MAX - GameConfig.AI_LOOKAHEAD_MIN) * spdNorm
@@ -105,7 +140,7 @@ class AIDriver(private val track: TrackGenerator) {
         // Occasional tiny human imperfection
         if (car.aiMistakeTimer > 0f) {
             car.aiMistakeTimer -= dt
-        } else if (raceTimeSec > 8f && ((raceTimeSec * 10f).toInt() + car.number) % 137 == 0) {
+        } else if (!enteringPit && raceTimeSec > 8f && ((raceTimeSec * 10f).toInt() + car.number) % 137 == 0) {
             car.aiMistakeTimer = 0.45f
             car.aiMistakeBias = (sin(raceTimeSec * 7.3f + car.aiLaneSeed) * 0.14f)
         } else {
@@ -115,11 +150,15 @@ class AIDriver(private val track: TrackGenerator) {
         val err = track.wrapAngle(atan2(tx - car.x, tz - car.z) - car.heading) + car.aiMistakeBias
         car.input.steer = (err * 2.2f).coerceIn(-1f, 1f)
 
-        // Mild rubber-banding so races stay exciting & fair
+        // Mild rubber-banding & wet-track caution
         val progDiff = player.totalProgress - car.totalProgress
         val rb = 1f + (progDiff * 0.25f).coerceIn(-GameConfig.AI_RUBBER_BAND_MAX, GameConfig.AI_RUBBER_BAND_MAX)
         val aheadSpd = min(cornerSpeeds[car.trackIndex], cornerSpeeds[lookIdx])
-        var targetSpd = aheadSpd * car.baseAiPace * rb
+        val wetGripFactor = if (weather != null) {
+            com.example.game.PitLaneSystem.tyreGripMultiplier(car.tyreCompound, weather.wetness, car.tyreWear)
+        } else 1f
+        var targetSpd = aheadSpd * car.baseAiPace * rb * kotlin.math.sqrt(wetGripFactor.coerceIn(0.55f, 1.05f))
+        if (enteringPit) targetSpd = min(targetSpd, GameConfig.PIT_SPEED_LIMIT - 2f)
         if (raceTimeSec < 7.5f) targetSpd = min(targetSpd, GameConfig.BASE_TOP_SPEED * 0.78f)
 
         val delta = targetSpd - car.forwardSpeed
@@ -130,7 +169,7 @@ class AIDriver(private val track: TrackGenerator) {
             car.input.throttle = 0f
             car.input.brake = (-delta * 0.065f).coerceIn(0f, 1f)
         }
-        car.input.boost = car.boostEnergy > 0.45f && abs(track.samples[car.trackIndex].curvature) < 0.004f && raceTimeSec > 8f
+        car.input.boost = !enteringPit && car.boostEnergy > 0.45f && abs(track.samples[car.trackIndex].curvature) < 0.004f && raceTimeSec > 8f
         car.input.handbrake = false
     }
 

@@ -37,6 +37,7 @@ class GameEngine(
     private val checkpoints = CheckpointSystem()
     val particles = Particles()
     val perfMonitor = PerfMonitor()
+    val weather = WeatherSystem()
 
     val cars = ArrayList<Vehicle>(4)
     lateinit var playerCar: Vehicle
@@ -49,6 +50,7 @@ class GameEngine(
     var raceTimeSec = 0f
         private set
     private var phaseTimer = 0f
+    private var raceSeed = 0
 
     var demoMode = true          // Cinematic fly-through behind title & Career Hub
     var paused = false
@@ -57,16 +59,29 @@ class GameEngine(
     var quality = GraphicsQuality.HIGH
         private set
     var timeOfDayPreset = TimeOfDayPreset.AUTO
+    var weatherPreset = WeatherPreset.DYNAMIC
+    var assistLevel = AssistLevel.EASY
+    var autoThrottle = false
     var showPerfOverlay = false
     var tiltEnabled = false
 
     // Interpolated camera state + explicit spline hint to avoid full-track fallback scans
     var camX = 0f; var camY = 6f; var camZ = -18f
     var camHeading = 0f; var camShake = 0f; var alpha = 1f
+    var impactFlash = 0f
+        private set
     var camTrackIndex = 0
         private set
     private var flyT = 0f
     private var orbitAngle = 0f
+
+    // Optional custom player livery overrides (0L = use team default)
+    var customPrimaryArgb: Long = 0L
+        private set
+    var customSecondaryArgb: Long = 0L
+        private set
+    var customHelmetArgb: Long = 0L
+        private set
 
     // Player inputs
     var touchSteer = 0f; var tiltSteer = 0f
@@ -118,9 +133,45 @@ class GameEngine(
         pushHud()
     }
 
+    fun applyWeatherPreset(preset: WeatherPreset) {
+        weatherPreset = preset
+        if (demoMode || phase == RacePhase.COUNTDOWN) {
+            weather.reset(preset, track.definition.round, raceSeed)
+            val startComp = if (preset == WeatherPreset.WET) TyreCompound.INTERMEDIATE else TyreCompound.SLICK
+            for (c in cars) {
+                c.tyreCompound = startComp
+                c.pitTargetCompound = startComp
+            }
+        }
+        pushHud()
+    }
+
+    fun applyAssistLevel(level: AssistLevel) {
+        assistLevel = level
+        pushHud()
+    }
+
+    fun applyAutoThrottle(enabled: Boolean) {
+        autoThrottle = enabled
+        pushHud()
+    }
+
+    fun selectPitCompound(compound: TyreCompound) {
+        if (::playerCar.isInitialized) {
+            playerCar.pitTargetCompound = compound
+            pushHud()
+        }
+    }
+
     fun setPerfOverlayVisible(visible: Boolean) {
         showPerfOverlay = visible
         pushHud()
+    }
+
+    fun applyCustomLivery(primaryArgb: Long, secondaryArgb: Long, helmetArgb: Long) {
+        customPrimaryArgb = primaryArgb
+        customSecondaryArgb = secondaryArgb
+        customHelmetArgb = helmetArgb
     }
 
     fun loadCircuitAndGrid(
@@ -137,6 +188,8 @@ class GameEngine(
         particles.clear()
         particles.applyBudget(quality.maxParticles, quality.maxSkids)
         perfMonitor.reset()
+        raceSeed++
+        weather.reset(weatherPreset, circuit.round, raceSeed)
 
         // Clear any lingering input flags on restart
         touchSteer = 0f; tiltSteer = 0f
@@ -154,6 +207,7 @@ class GameEngine(
         hudAccum = 0f
         particleAccum = 0f
         camShake = 0f
+        impactFlash = 0f
         orbitAngle = 0f
         flyT = 0f
         fastestLapHolderId = ""
@@ -165,6 +219,7 @@ class GameEngine(
         lastPrevX = 0f
         lastPrevZ = 0f
         lastGear = 1
+        val startingCompound = if (weatherPreset == WeatherPreset.WET) TyreCompound.INTERMEDIATE else TyreCompound.SLICK
 
         val sortedTeams = teams.sortedByDescending { it.tier }
         val playerTeam = sortedTeams.firstOrNull { it.id == playerTeamId } ?: sortedTeams.last()
@@ -182,17 +237,20 @@ class GameEngine(
         for (gs in gridSpecs) {
             val team = gs.team ?: playerTeam
             val car = if (gs.isPlayer) {
+                val pColor = if (customPrimaryArgb != 0L) customPrimaryArgb else team.primaryColorArgb
+                val aColor = if (customSecondaryArgb != 0L) customSecondaryArgb else team.accentColorArgb
                 Vehicle(
                     id = "player",
                     code = playerCode,
                     name = playerName,
                     teamId = team.id,
                     number = team.carNumber,
-                    colorArgb = team.primaryColorArgb,
-                    accentArgb = team.accentColorArgb,
+                    colorArgb = pColor,
+                    accentArgb = aColor,
                     isPlayer = true,
                     baseAiPace = 1f,
-                    upgrades = CareerLogic.modifiersForTeam(team)
+                    upgrades = CareerLogic.modifiersForTeam(team),
+                    helmetColorArgb = customHelmetArgb
                 ).also { playerCar = it }
             } else {
                 Vehicle(
@@ -228,7 +286,14 @@ class GameEngine(
             car.wheelSpin = 0f
             car.boostEnergy = 1f; car.boosting = false
             car.isBraking = false; car.isDrifting = false; car.drsActive = false
+            car.tyreCompound = startingCompound
+            car.tyreWear = 0f
+            car.pitState = PitState.ON_TRACK
+            car.pitTimerSec = 0f
+            car.pitTargetCompound = startingCompound
+            car.pitStopsCompleted = 0
             car.aiStuckTimer = 0f; car.aiMistakeTimer = 0f; car.aiMistakeBias = 0f
+            car.aiWantsPit = false; car.aiPitDelaySec = 0f
             car.input.clear()
             car.savePrev()
             car.trackIndex = sp.index
@@ -341,6 +406,10 @@ class GameEngine(
         }
         particles.step(dt)
 
+        if (impactFlash > 0f) {
+            impactFlash = (impactFlash - dt * 3.8f).coerceAtLeast(0f)
+        }
+
         if (bannerTimer > 0f) {
             bannerTimer -= dt
             if (bannerTimer <= 0f) centerBanner = null
@@ -380,16 +449,31 @@ class GameEngine(
             }
         }
 
+        // Step dynamic weather during active racing (or preview wet rain in demo mode)
+        if (!demoMode && (phase == RacePhase.GO || phase == RacePhase.RACING)) {
+            val prevCond = weather.condition
+            weather.step(raceTimeSec, dt)
+            if (prevCond == WeatherCondition.DRY && weather.condition == WeatherCondition.LIGHT_RAIN) {
+                showBanner("RAIN STARTING · BOX FOR INTERS", false, 3.0f)
+            } else if (prevCond == WeatherCondition.HEAVY_RAIN && weather.condition == WeatherCondition.DRYING) {
+                showBanner("TRACK DRYING", false, 2.4f)
+            }
+        } else if (demoMode && weatherPreset == WeatherPreset.WET) {
+            weather.step(10f, dt)
+        }
+
         // Control routing
         for (car in cars) {
             if (car.isPlayer) {
                 when {
                     demoMode -> aiDriver.driveAutoCruise(car, 48f)
                     car.finished -> aiDriver.driveAutoCruise(car, 30f)
+                    car.pitState == PitState.BOXED -> car.input.clear()
                     else -> {
                         val s = if (tiltEnabled && abs(touchSteer) < 0.05f) tiltSteer else touchSteer
                         car.input.steer = s.coerceIn(-1f, 1f)
-                        car.input.throttle = touchThrottle.coerceIn(0f, 1f)
+                        val autoGas = autoThrottle && touchBrake < 0.08f && !touchHandbrake
+                        car.input.throttle = if (autoGas) 1f else touchThrottle.coerceIn(0f, 1f)
                         car.input.brake = touchBrake.coerceIn(0f, 1f)
                         car.input.handbrake = touchHandbrake
                         car.input.boost = touchBoost
@@ -397,7 +481,7 @@ class GameEngine(
                 }
             } else {
                 if (demoMode) aiDriver.driveAutoCruise(car, 46f)
-                else aiDriver.update(car, cars, playerCar, raceTimeSec, dt)
+                else aiDriver.update(car, cars, playerCar, raceTimeSec, dt, weather)
             }
         }
 
@@ -405,7 +489,18 @@ class GameEngine(
         for (car in cars) {
             car.savePrev()
             val prevT = car.trackT
-            VehiclePhysics.step(car, track, physPhase, dt)
+            if (!demoMode && physPhase != RacePhase.COUNTDOWN) {
+                PitLaneSystem.updateCar(car, track, weather, dt) { pitted ->
+                    if (pitted.isPlayer) {
+                        val tag = if (pitted.tyreCompound == TyreCompound.INTERMEDIATE) "FRESH INTERS!" else "FRESH SLICKS!"
+                        showBanner(tag, pitted.tyreCompound == TyreCompound.INTERMEDIATE, 2.4f)
+                        audio.playGoBeep()
+                        onGearShift()
+                    }
+                }
+            }
+            val carAssist = if (car.isPlayer) assistLevel else AssistLevel.MEDIUM
+            VehiclePhysics.step(car, track, physPhase, dt, weather.wetness, carAssist)
 
             if (!demoMode && !car.finished && physPhase != RacePhase.COUNTDOWN) {
                 val lapDone = checkpoints.update(prevT, car.trackT, car.checkpointMask, car.lastCheckpoint) { m, l ->
@@ -462,7 +557,8 @@ class GameEngine(
             }
             particles.emitSparks(ix, iy, iz, sparkCount)
             if (involvesPlayer && !demoMode) {
-                camShake = max(camShake, intensity * 0.72f)
+                camShake = max(camShake, intensity * 0.85f)
+                impactFlash = max(impactFlash, (intensity * 0.65f).coerceIn(0.16f, 0.68f))
                 audio.playImpact(intensity)
                 onImpactHaptic(intensity)
             }
@@ -487,14 +583,37 @@ class GameEngine(
 
             val heavyBraking = c.isBraking && c.speed > 26f
             val cornerExitSlip = c.isDrifting || (heavyBraking && abs(c.steerAngle) > 0.1f)
-            if (c.isDrifting || c.surface == SurfaceType.GRAVEL || heavyBraking) {
-                if (c.isDrifting || c.surface == SurfaceType.GRAVEL) {
+            // Wet-track rooster-tail water spray behind slick/inter tyres
+            if (weather.wetness > 0.2f && c.speed > 18f && c.pitState != PitState.BOXED) {
+                val sprayLife = 0.28f + weather.wetness * 0.25f
+                val spraySize = 0.42f + weather.wetness * 0.36f
+                particles.emit(ParticleKind.SPRAY, rx + cosH * 0.85f, c.y + 0.3f, rz - sinH * 0.85f, -c.vx * 0.14f, 0.9f + weather.wetness * 0.9f, -c.vz * 0.14f, spraySize, sprayLife)
+                particles.emit(ParticleKind.SPRAY, rx - cosH * 0.85f, c.y + 0.3f, rz + sinH * 0.85f, -c.vx * 0.14f, 0.9f + weather.wetness * 0.9f, -c.vz * 0.14f, spraySize, sprayLife)
+            }
+
+            // Dust clouds on grass & gravel run-off areas
+            if ((c.surface == SurfaceType.GRASS || c.surface == SurfaceType.GRAVEL) && c.speed > 10f && c.pitState != PitState.BOXED) {
+                val dSize = if (c.surface == SurfaceType.GRAVEL) 0.64f else 0.48f
+                particles.emitDust(rx + cosH * 0.82f, c.y + 0.22f, rz - sinH * 0.82f, -c.vx * 0.14f, -c.vz * 0.14f, dSize, 0.56f)
+                if (quality != GraphicsQuality.LOW) {
+                    particles.emitDust(rx - cosH * 0.82f, c.y + 0.22f, rz + sinH * 0.82f, -c.vx * 0.14f, -c.vz * 0.14f, dSize, 0.52f)
+                }
+            }
+
+            // Kerb debris chips when cutting kerbs at speed
+            if (c.surface == SurfaceType.KERB && c.speed > 20f && quality != GraphicsQuality.LOW) {
+                val chipCount = if (quality == GraphicsQuality.ULTRA) 2 else 1
+                particles.emitDebris(rx, c.y + 0.16f, rz, -c.vx * 0.20f, -c.vz * 0.20f, chipCount)
+            }
+
+            if (c.isDrifting || heavyBraking) {
+                if (c.isDrifting && weather.wetness < 0.35f && c.surface == SurfaceType.ASPHALT) {
                     particles.emit(ParticleKind.SMOKE, rx + cosH * 0.85f, c.y + 0.25f, rz - sinH * 0.85f, -c.vx * 0.1f, 0.55f, -c.vz * 0.1f, 0.54f, 0.58f)
                     particles.emit(ParticleKind.SMOKE, rx - cosH * 0.85f, c.y + 0.25f, rz + sinH * 0.85f, -c.vx * 0.1f, 0.55f, -c.vz * 0.1f, 0.54f, 0.58f)
                 }
                 if (c.isPlayer && c.surface == SurfaceType.ASPHALT && cornerExitSlip) {
                     if (hasPrevSkid) {
-                        val a = if (heavyBraking) 0.52f else 0.42f
+                        val a = if (heavyBraking) 0.56f else 0.44f
                         particles.addSkid(lastPrevX + cosH * 0.78f, c.y + 0.05f, lastPrevZ - sinH * 0.78f, rx + cosH * 0.78f, rz - sinH * 0.78f, 0.26f, a)
                         particles.addSkid(lastPrevX - cosH * 0.78f, c.y + 0.05f, lastPrevZ + sinH * 0.78f, rx - cosH * 0.78f, rz + sinH * 0.78f, 0.26f, a)
                     }
@@ -505,14 +624,14 @@ class GameEngine(
             }
 
             if (c.boosting) {
-                particles.emit(ParticleKind.FLAME, rx - sinH * 0.35f, c.y + 0.28f, rz - cosH * 0.35f, -c.vx * 0.18f, 0.15f, -c.vz * 0.18f, 0.42f, 0.18f)
+                particles.emit(ParticleKind.FLAME, rx - sinH * 0.35f, c.y + 0.28f, rz - cosH * 0.35f, -c.vx * 0.18f, 0.15f, -c.vz * 0.18f, 0.44f, 0.20f)
                 if (quality.drawHeatHaze) {
-                    particles.emit(ParticleKind.SPARK, rx - sinH * 0.4f, c.y + 0.22f, rz - cosH * 0.4f, -c.vx * 0.35f, 0.8f, -c.vz * 0.35f, 0.12f, 0.22f)
+                    particles.emit(ParticleKind.SPARK, rx - sinH * 0.4f, c.y + 0.22f, rz - cosH * 0.4f, -c.vx * 0.35f, 0.8f, -c.vz * 0.35f, 0.13f, 0.24f)
                 }
             }
 
             // Subtle exhaust heat shimmer when running fast on High/Ultra
-            if (quality.drawHeatHaze && c.isPlayer && c.speed > 42f && !c.boosting) {
+            if (quality.drawHeatHaze && c.isPlayer && c.speed > 42f && !c.boosting && weather.wetness < 0.3f) {
                 particles.emit(ParticleKind.HEAT, rx - sinH * 0.35f, c.y + 0.38f, rz - cosH * 0.35f, -c.vx * 0.05f, 0.7f, -c.vz * 0.05f, 0.36f, 0.26f)
             }
         }
@@ -556,8 +675,10 @@ class GameEngine(
         val dH = track.wrapAngle(ph - camHeading)
         camHeading = track.wrapAngle(camHeading + dH * hSmooth)
 
-        val dist = if (cameraMode == CameraMode.CHASE) 10.8f + (playerCar.speed / 95f) * 1.35f else -0.35f
-        val height = if (cameraMode == CameraMode.CHASE) 3.95f else 1.28f
+        val boostPull = if (playerCar.boosting && cameraMode == CameraMode.CHASE) 0.85f else 0f
+        val boostDrop = if (playerCar.boosting && cameraMode == CameraMode.CHASE) 0.30f else 0f
+        val dist = if (cameraMode == CameraMode.CHASE) 10.8f + (playerCar.speed / 95f) * 1.45f + boostPull else -0.35f
+        val height = if (cameraMode == CameraMode.CHASE) 3.95f - boostDrop else 1.28f
         val tx = px - sin(camHeading) * dist
         val tz = pz - cos(camHeading) * dist
         val ty = py + height
@@ -572,8 +693,9 @@ class GameEngine(
         }
         camTrackIndex = playerCar.trackIndex
 
+        val speedShake = ((playerCar.speed - 66f) / 38f).coerceIn(0f, 0.14f) + (if (playerCar.boosting) 0.09f else 0f)
         val shakeDecay = exp(-8.5f * dt)
-        camShake = max(camShake * shakeDecay, playerCar.surfaceShake * 0.24f)
+        camShake = max(camShake * shakeDecay, max(playerCar.surfaceShake * 0.28f, speedShake))
     }
 
     private fun sortedCars(): List<Vehicle> = cars.sortedWith { a, b ->
@@ -624,7 +746,10 @@ class GameEngine(
                     colorArgb = it.colorArgb, accentArgb = it.accentArgb, number = it.number,
                     position = it.position, isPlayer = it.isPlayer, gapSeconds = it.gapSeconds,
                     lap = it.lap, finished = it.finished, totalTimeSec = it.finishTimeSec,
-                    bestLapSec = it.bestLapSec, lapTimes = it.lapTimes.toList()
+                    bestLapSec = it.bestLapSec, lapTimes = it.lapTimes.toList(),
+                    tyreCompound = it.tyreCompound,
+                    inPit = it.pitState != PitState.ON_TRACK,
+                    pitStops = it.pitStopsCompleted
                 )
             },
             fastestLapHolderId = fastestLapHolderId,
@@ -633,6 +758,15 @@ class GameEngine(
             cameraMode = cameraMode,
             quality = quality,
             timeOfDay = timeOfDayPreset,
+            weather = weather.snapshot(),
+            assistLevel = assistLevel,
+            autoThrottle = autoThrottle,
+            tyreCompound = playerCar.tyreCompound,
+            tyreWear = playerCar.tyreWear,
+            pitState = playerCar.pitState,
+            pitTimerSec = playerCar.pitTimerSec,
+            pitTargetCompound = playerCar.pitTargetCompound,
+            boxRecommended = PitLaneSystem.isBoxRecommended(playerCar, weather),
             showPerfOverlay = showPerfOverlay,
             perf = perfMonitor.snapshot(quality),
             muted = audio.muted,

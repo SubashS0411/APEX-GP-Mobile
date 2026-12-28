@@ -36,27 +36,28 @@ object AtmosphereManager {
                         shadowAlpha = 0.48f
                     )
                 } else {
+                    // Golden-hour sports broadcast default: warm amber sun, cool twilight shadows, rich livery contrast
                     AtmosphereProfile(
-                        skyTopArgb = circuitTheme.skyTopArgb,
-                        skyBottomArgb = circuitTheme.skyBottomArgb,
-                        fogArgb = circuitTheme.skyBottomArgb,
-                        fogAlpha = 0.22f,
-                        hillFarArgb = circuitTheme.hillFarArgb,
-                        hillNearArgb = circuitTheme.hillNearArgb,
-                        groundArgb = circuitTheme.groundArgb,
-                        groundStripeArgb = darken(circuitTheme.groundArgb, 0.88f),
-                        asphaltAArgb = circuitTheme.asphaltAArgb,
-                        asphaltBArgb = circuitTheme.asphaltBArgb,
-                        sunColorArgb = circuitTheme.sunColorArgb,
-                        sunPosY = circuitTheme.sunPosY,
-                        sunFlareAlpha = 0.42f,
+                        skyTopArgb = 0xFF28416EL,
+                        skyBottomArgb = 0xFFEDA965L,
+                        fogArgb = 0xFFE6A56EL,
+                        fogAlpha = 0.28f,
+                        hillFarArgb = blendColor(circuitTheme.hillFarArgb, 0xFF544B66L, 0.55f),
+                        hillNearArgb = blendColor(circuitTheme.hillNearArgb, 0xFF3A4935L, 0.45f),
+                        groundArgb = blendColor(circuitTheme.groundArgb, 0xFF304E2EL, 0.35f),
+                        groundStripeArgb = darken(blendColor(circuitTheme.groundArgb, 0xFF304E2EL, 0.35f), 0.86f),
+                        asphaltAArgb = blendColor(circuitTheme.asphaltAArgb, 0xFF2E323CL, 0.4f),
+                        asphaltBArgb = blendColor(circuitTheme.asphaltBArgb, 0xFF252933L, 0.4f),
+                        sunColorArgb = 0xFFFFCA68L,
+                        sunPosY = 0.50f,
+                        sunFlareAlpha = 0.58f,
                         isNight = false,
                         floodlightsOn = false,
-                        exposureOverlayArgb = 0x00000000L,
+                        exposureOverlayArgb = 0x12FFAA44L,
                         starAlpha = 0f,
-                        cloudArgb = 0xFFF2F6FAL,
-                        shadowDirX = 0.28f,
-                        shadowAlpha = 0.42f
+                        cloudArgb = 0xFFFFDFBAL,
+                        shadowDirX = 0.42f,
+                        shadowAlpha = 0.48f
                     )
                 }
             }
@@ -157,5 +158,14 @@ object AtmosphereManager {
         val g = (((argb ushr 8) and 0xFF) * factor).toLong().coerceIn(0, 255)
         val b = ((argb and 0xFF) * factor).toLong().coerceIn(0, 255)
         return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun blendColor(a: Long, b: Long, t: Float): Long {
+        val inv = 1f - t
+        val al = (a ushr 24) and 0xFF
+        val r = (((a ushr 16) and 0xFF) * inv + ((b ushr 16) and 0xFF) * t).toLong().coerceIn(0, 255)
+        val g = (((a ushr 8) and 0xFF) * inv + ((b ushr 8) and 0xFF) * t).toLong().coerceIn(0, 255)
+        val bl = ((a and 0xFF) * inv + (b and 0xFF) * t).toLong().coerceIn(0, 255)
+        return (al shl 24) or (r shl 16) or (g shl 8) or bl
     }
 }

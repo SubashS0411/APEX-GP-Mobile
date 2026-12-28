@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,9 +70,12 @@ fun PaddockOverviewTab(
     val nextCircuit = CircuitLibrary.byRound(profile.currentRound.coerceIn(1, 6))
     val teamColor = Color(activeTeam.primaryColorArgb)
 
-    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            // Hero Next-Race or Season-Finale Card
+    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Left column: Next race card + stats tiles
+        Column(
+            modifier = Modifier.weight(1.05f).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -104,9 +108,9 @@ fun PaddockOverviewTab(
                     }
                 } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("NEXT GRAND PRIX · ROUND ${profile.currentRound}/6", style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan))
-                            Text(nextCircuit.name, style = MaterialTheme.typography.headlineMedium.copy(color = TextPrimary))
+                            Text(nextCircuit.name, style = MaterialTheme.typography.headlineMedium.copy(color = TextPrimary, fontSize = 20.sp))
                             Text("${nextCircuit.location} · ${nextCircuit.styleTag}", style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary))
                         }
                         Column(horizontalAlignment = Alignment.End) {
@@ -118,18 +122,15 @@ fun PaddockOverviewTab(
                         onClick = onRaceNext,
                         colors = ButtonDefaults.buttonColors(containerColor = RacingRed),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("race_next_weekend_btn")
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("race_next_weekend_btn")
                     ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("START 3-LAP RACE WEEKEND", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        Text("START 3-LAP RACE WEEKEND", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp))
                     }
                 }
             }
-        }
 
-        item {
-            // Compact Career Trophy Row
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CareerStatTile("TITLES", "${profile.championships}", SignalGold, Modifier.weight(1f))
                 CareerStatTile("WINS", "${profile.totalWins}", AccentCyan, Modifier.weight(1f))
@@ -138,52 +139,56 @@ fun PaddockOverviewTab(
             }
         }
 
-        item {
-            Text("DRIVERS CHAMPIONSHIP", style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan), modifier = Modifier.padding(top = 4.dp))
-        }
-        items(standings, key = { it.id }) { row ->
-            val rank = standings.indexOf(row) + 1
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (row.isPlayer) RacingRed.copy(alpha = 0.22f) else PanelGraphite)
-                    .border(0.75.dp, HairlineBorder, RoundedCornerShape(9.dp))
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("P$rank", style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary), modifier = Modifier.width(30.dp))
-                Box(Modifier.size(width = 4.dp, height = 18.dp).background(Color(row.colorArgb)))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(row.displayName, style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontSize = 14.sp))
-                    Text("${row.wins}W · ${row.podiums}P · ${row.fastestLaps} FL", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary))
+        // Right column: Standings & Constructors
+        LazyColumn(
+            modifier = Modifier.weight(0.95f).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            item {
+                Text("DRIVERS CHAMPIONSHIP", style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.sp))
+            }
+            items(standings, key = { it.id }) { row ->
+                val rank = standings.indexOf(row) + 1
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (row.isPlayer) RacingRed.copy(alpha = 0.22f) else PanelGraphite)
+                        .border(0.75.dp, HairlineBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("P$rank", style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary), modifier = Modifier.width(28.dp))
+                    Box(Modifier.size(width = 4.dp, height = 16.dp).background(Color(row.colorArgb)))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(row.displayName, style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary))
+                        Text("${row.wins}W · ${row.podiums}P · ${row.fastestLaps} FL", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp))
+                    }
+                    Text("${row.points} PTS", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan))
                 }
-                Text("${row.points} PTS", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan))
+            }
+            item {
+                Text("CONSTRUCTORS", style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.sp), modifier = Modifier.padding(top = 4.dp))
+            }
+            val sortedTeams = teams.sortedByDescending { it.constructorPoints }
+            items(sortedTeams, key = { it.id }) { t ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PanelGraphite)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(width = 4.dp, height = 14.dp).background(Color(t.primaryColorArgb)))
+                    Spacer(Modifier.width(8.dp))
+                    Text(t.name, style = MaterialTheme.typography.labelMedium.copy(color = TextPrimary), modifier = Modifier.weight(1f))
+                    Text("OVR ${CareerLogic.teamOverallRating(t)}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp), modifier = Modifier.padding(end = 8.dp))
+                    Text("${t.constructorPoints} PTS", style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary))
+                }
             }
         }
-
-        item {
-            Text("CONSTRUCTORS", style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan), modifier = Modifier.padding(top = 6.dp))
-        }
-        val sortedTeams = teams.sortedByDescending { it.constructorPoints }
-        items(sortedTeams, key = { it.id }) { t ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(PanelGraphite)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(width = 4.dp, height = 16.dp).background(Color(t.primaryColorArgb)))
-                Spacer(Modifier.width(8.dp))
-                Text(t.name, style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontSize = 13.sp), modifier = Modifier.weight(1f))
-                Text("OVR ${CareerLogic.teamOverallRating(t)}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary), modifier = Modifier.padding(end = 10.dp))
-                Text("${t.constructorPoints} PTS", style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary))
-            }
-        }
-        item { Spacer(Modifier.height(6.dp)) }
     }
 }
 
@@ -194,54 +199,60 @@ fun CalendarTab(
     onPreview: (CircuitDefinition) -> Unit,
     onRaceRound: (Int) -> Unit
 ) {
+    val rows = CircuitLibrary.circuits.chunked(2)
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text("SEASON ${profile.season} CALENDAR · 6 CIRCUITS", style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan))
         }
-        items(CircuitLibrary.circuits, key = { it.id }) { circuit ->
-            val pastResult = results.firstOrNull { it.season == profile.season && it.round == circuit.round }
-            val isNext = !profile.offSeasonOpen && circuit.round == profile.currentRound
-            val themeCol = Color(circuit.theme.kerbAArgb)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isNext) PanelGraphite else BgCarbon.copy(alpha = 0.85f))
-                    .border(if (isNext) 1.5.dp else 0.75.dp, if (isNext) AccentCyan else HairlineBorder, RoundedCornerShape(12.dp))
-                    .clickable { onPreview(circuit) }
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                    Box(
-                        modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(themeCol.copy(alpha = 0.25f)),
-                        contentAlignment = Alignment.Center
+        items(rows) { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (circuit in pair) {
+                    val pastResult = results.firstOrNull { it.season == profile.season && it.round == circuit.round }
+                    val isNext = !profile.offSeasonOpen && circuit.round == profile.currentRound
+                    val themeCol = Color(circuit.theme.kerbAArgb)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isNext) PanelGraphite else BgCarbon.copy(alpha = 0.85f))
+                            .border(if (isNext) 1.5.dp else 0.75.dp, if (isNext) AccentCyan else HairlineBorder, RoundedCornerShape(12.dp))
+                            .clickable { onPreview(circuit) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("R${circuit.round}", style = MaterialTheme.typography.labelLarge.copy(color = themeCol))
-                    }
-                    Column {
-                        Text(circuit.name, style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
-                        Text("${circuit.location} · ${circuit.styleTag}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary))
-                    }
-                }
-                when {
-                    pastResult != null -> {
-                        Text("P${pastResult.finishPosition}", style = MaterialTheme.typography.labelLarge.copy(color = if (pastResult.finishPosition == 1) SignalGold else SignalGreen))
-                    }
-                    isNext -> {
-                        Button(
-                            onClick = { onRaceRound(circuit.round) },
-                            colors = ButtonDefaults.buttonColors(containerColor = RacingRed),
-                            modifier = Modifier.height(48.dp).testTag("calendar_race_btn")
-                        ) {
-                            Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("RACE")
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(themeCol.copy(alpha = 0.25f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("R${circuit.round}", style = MaterialTheme.typography.labelLarge.copy(color = themeCol))
+                            }
+                            Column {
+                                Text(circuit.name, style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                                Text("${circuit.location} · ${circuit.styleTag}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp))
+                            }
+                        }
+                        when {
+                            pastResult != null -> {
+                                Text("P${pastResult.finishPosition}", style = MaterialTheme.typography.labelLarge.copy(color = if (pastResult.finishPosition == 1) SignalGold else SignalGreen))
+                            }
+                            isNext -> {
+                                Button(
+                                    onClick = { onRaceRound(circuit.round) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RacingRed),
+                                    modifier = Modifier.height(48.dp).testTag("calendar_race_btn")
+                                ) {
+                                    Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("RACE", fontSize = 11.sp)
+                                }
+                            }
+                            else -> Text("SOON", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp))
                         }
                     }
-                    else -> Text("UPCOMING", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary))
                 }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -253,74 +264,75 @@ fun GarageRdTab(
     team: TeamEntity,
     onUpgrade: (UpgradeDepartment) -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val rows = UpgradeDepartment.entries.chunked(2)
+    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("${team.name.uppercase()} R&D GARAGE", style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan))
-                    Text("Car Rating: ${CareerLogic.teamOverallRating(team)} / 99", style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary))
-                }
+                Text("${team.name.uppercase()} R&D · CAR ${CareerLogic.teamOverallRating(team)}/99", style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan))
                 Text("Upgrades boost live physics", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary))
             }
         }
+        items(rows) { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (dept in pair) {
+                    val level = CareerLogic.levelFor(team, dept)
+                    val maxed = level >= CareerLogic.MAX_UPGRADE_LEVEL
+                    val costMoney = CareerLogic.upgradeCostMoney(level)
+                    val costRd = CareerLogic.upgradeCostRd(level)
+                    val canAfford = !maxed && profile.budget >= costMoney && profile.rdPoints >= costRd
 
-        items(UpgradeDepartment.entries) { dept ->
-            val level = CareerLogic.levelFor(team, dept)
-            val maxed = level >= CareerLogic.MAX_UPGRADE_LEVEL
-            val costMoney = CareerLogic.upgradeCostMoney(level)
-            val costRd = CareerLogic.upgradeCostRd(level)
-            val canAfford = !maxed && profile.budget >= costMoney && profile.rdPoints >= costRd
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PanelGraphite)
+                            .border(0.75.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(dept.label, style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                                Text("${dept.statLabel} · ${dept.effectPerLevel}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp))
+                            }
+                            Text("LVL $level/5", style = MaterialTheme.typography.labelMedium.copy(color = if (maxed) SignalGold else AccentCyan))
+                        }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PanelGraphite)
-                    .border(0.75.dp, HairlineBorder, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(dept.label, style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
-                        Text("${dept.statLabel} · ${dept.effectPerLevel}", style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary))
-                    }
-                    Text("LVL $level/5", style = MaterialTheme.typography.labelLarge.copy(color = if (maxed) SignalGold else AccentCyan))
-                }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                            for (i in 1..5) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(if (i <= level) AccentCyan else BgCarbon)
+                                )
+                            }
+                        }
 
-                // 5-segment upgrade bar
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                    for (i in 1..5) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(if (i <= level) AccentCyan else BgCarbon)
-                        )
-                    }
-                }
-
-                if (maxed) {
-                    Text("MAXED OUT", style = MaterialTheme.typography.labelMedium.copy(color = SignalGold))
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "$${costMoney / 1000}K  +  $costRd R&D",
-                            style = MaterialTheme.typography.labelMedium.copy(color = if (canAfford) TextPrimary else RacingRed)
-                        )
-                        Button(
-                            onClick = { onUpgrade(dept) },
-                            enabled = canAfford,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                            modifier = Modifier.height(48.dp).testTag("upgrade_${dept.name.lowercase()}_btn")
-                        ) {
-                            Icon(Icons.Filled.Upgrade, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("DEVELOP", fontWeight = FontWeight.Bold)
+                        if (maxed) {
+                            Text("MAXED OUT", style = MaterialTheme.typography.labelMedium.copy(color = SignalGold))
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "$${costMoney / 1000}K + $costRd R&D",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = if (canAfford) TextPrimary else RacingRed)
+                                )
+                                Button(
+                                    onClick = { onUpgrade(dept) },
+                                    enabled = canAfford,
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
+                                    modifier = Modifier.height(48.dp).testTag("upgrade_${dept.name.lowercase()}_btn")
+                                ) {
+                                    Icon(Icons.Filled.Upgrade, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("UPGRADE", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -333,64 +345,71 @@ fun ContractsTab(
     contracts: List<ContractEntity>,
     onOpenNegotiation: (String) -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val rows = contracts.chunked(2)
+    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text(
                 if (profile.offSeasonOpen) "OFF-SEASON OFFERS OPEN" else "ACTIVE CONTRACT & RIVAL INTEREST",
                 style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan)
             )
         }
-        items(contracts, key = { it.id }) { c ->
-            val team = teams.firstOrNull { it.id == c.teamId } ?: return@items
-            val isActive = c.status == "ACTIVE"
-            val isRejected = c.status == "REJECTED"
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(PanelGraphite)
-                    .border(if (isActive) 1.5.dp else 0.75.dp, if (isActive) Color(team.primaryColorArgb) else HairlineBorder, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.size(width = 5.dp, height = 22.dp).background(Color(team.primaryColorArgb)))
-                        Column {
-                            Text(team.name, style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
-                            Text("Tier ${team.tier} · Car OVR ${CareerLogic.teamOverallRating(team)}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary))
+        items(rows) { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (c in pair) {
+                    val team = teams.firstOrNull { it.id == c.teamId }
+                    if (team == null) {
+                        Spacer(Modifier.weight(1f))
+                        continue
+                    }
+                    val isActive = c.status == "ACTIVE"
+                    val isRejected = c.status == "REJECTED"
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PanelGraphite)
+                            .border(if (isActive) 1.5.dp else 0.75.dp, if (isActive) Color(team.primaryColorArgb) else HairlineBorder, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(width = 4.dp, height = 20.dp).background(Color(team.primaryColorArgb)))
+                                Column {
+                                    Text(team.name, style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                                    Text("T${team.tier} · OVR ${CareerLogic.teamOverallRating(team)}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp))
+                                }
+                            }
+                            Text(
+                                text = if (isActive) "SIGNED" else if (isRejected) "WALKED" else "OFFER",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (isActive) SignalGreen else if (isRejected) RacingRed else SignalGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
+
+                        Text("$${c.baseSalaryPerRace / 1000}K/race · $${c.winBonus / 1000}K win · OBJ P≤${c.objectiveRank}", style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontSize = 10.sp))
+
+                        if (isActive) {
+                            Text("Satisfaction: ${c.teamSatisfaction}% · ${c.seasonsRemaining}Y", style = MaterialTheme.typography.labelSmall.copy(color = SignalGreen))
+                        } else if (!isRejected) {
+                            val repMet = profile.reputation >= c.minReputation
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (repMet) "Bonus $${c.signingBonus / 1000}K" else "Rep ${c.minReputation}+",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = if (repMet) SignalGreen else TextSecondary)
+                                )
+                                Button(
+                                    onClick = { onOpenNegotiation(c.id) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
+                                    modifier = Modifier.height(48.dp).testTag("negotiate_${team.id}_btn")
+                                ) { Text("DEAL", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                            }
                         }
                     }
-                    Text(
-                        text = if (isActive) "SIGNED" else if (isRejected) "WALKED" else "OFFER",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = if (isActive) SignalGreen else if (isRejected) RacingRed else SignalGold,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
                 }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("$${c.baseSalaryPerRace / 1000}K/race · $${c.winBonus / 1000}K win", style = MaterialTheme.typography.labelMedium.copy(color = TextPrimary))
-                    Text("OBJ P≤${c.objectiveRank} · ${c.seasonsRemaining}Y", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary))
-                }
-
-                if (isActive) {
-                    Text("Team Satisfaction: ${c.teamSatisfaction}%", style = MaterialTheme.typography.labelSmall.copy(color = SignalGreen))
-                } else if (!isRejected) {
-                    val repMet = profile.reputation >= c.minReputation
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (repMet) "Eligible · Bonus $${c.signingBonus / 1000}K" else "Needs Rep ${c.minReputation}+",
-                            style = MaterialTheme.typography.labelSmall.copy(color = if (repMet) SignalGreen else TextSecondary)
-                        )
-                        Button(
-                            onClick = { onOpenNegotiation(c.id) },
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                            modifier = Modifier.height(48.dp).testTag("negotiate_${team.id}_btn")
-                        ) { Text("NEGOTIATE", fontWeight = FontWeight.Bold) }
-                    }
-                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -403,10 +422,10 @@ private fun CareerStatTile(label: String, value: String, color: Color, modifier:
             .clip(RoundedCornerShape(10.dp))
             .background(PanelGraphite)
             .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
-            .padding(vertical = 8.dp),
+            .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(value, style = MaterialTheme.typography.headlineMedium.copy(color = color, fontWeight = FontWeight.Bold))
+        Text(value, style = MaterialTheme.typography.headlineMedium.copy(color = color, fontWeight = FontWeight.Bold, fontSize = 20.sp))
         Text(label, style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
     }
 }

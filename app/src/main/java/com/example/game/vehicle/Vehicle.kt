@@ -20,7 +20,8 @@ class Vehicle(
     val isPlayer: Boolean,
     val baseAiPace: Float = 1f,
     val upgrades: UpgradeModifiers = UpgradeModifiers(),
-    val aiLaneSeed: Float = 0f
+    val aiLaneSeed: Float = 0f,
+    val helmetColorArgb: Long = 0L
 ) {
     // Transform & velocity
     var x = 0f; var y = 0f; var z = 0f; var heading = 0f
@@ -67,11 +68,21 @@ class Vehicle(
     var position = 1
     var gapSeconds = 0f
 
-    // AI recovery & avoidance
+    // Tyre compound, wear & pit-stop state
+    var tyreCompound = com.example.game.TyreCompound.SLICK
+    var tyreWear = 0f
+    var pitState = com.example.game.PitState.ON_TRACK
+    var pitTimerSec = 0f
+    var pitTargetCompound = com.example.game.TyreCompound.SLICK
+    var pitStopsCompleted = 0
+
+    // AI recovery, avoidance & pit strategy
     var aiStuckTimer = 0f
     var aiBlendedLat = 0f
     var aiMistakeTimer = 0f
     var aiMistakeBias = 0f
+    var aiWantsPit = false
+    var aiPitDelaySec = 0f
 
     fun savePrev() {
         prevX = x; prevY = y; prevZ = z; prevHeading = heading

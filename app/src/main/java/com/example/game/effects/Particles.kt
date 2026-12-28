@@ -3,7 +3,7 @@ package com.example.game.effects
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class ParticleKind { SMOKE, SPARK, FLAME, HEAT }
+enum class ParticleKind { SMOKE, SPARK, FLAME, HEAT, SPRAY, DUST, DEBRIS }
 
 class Particle {
     var active = false
@@ -42,6 +42,33 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
         return ((seed ushr 16) and 0x7FFF) / 32767f
     }
 
+    var isPrewarmed: Boolean = false
+        private set
+
+    init {
+        prewarm()
+    }
+
+    /** Touches every pooled slot once at startup so effect bursts never trigger allocations or GC stalls. */
+    fun prewarm() {
+        for (i in items.indices) {
+            val p = items[i]
+            p.active = false
+            p.life = 0f
+            p.maxLife = 0.5f
+            p.x = 0f; p.y = 0f; p.z = 0f
+            p.vx = 0f; p.vy = 0f; p.vz = 0f
+        }
+        for (i in skids.indices) {
+            val s = skids[i]
+            s.active = false
+            s.alpha = 0f
+            s.x = 0f; s.y = 0f; s.z = 0f
+            s.x2 = 0f; s.z2 = 0f
+        }
+        isPrewarmed = true
+    }
+
     fun applyBudget(maxP: Int, maxS: Int) {
         activeParticleLimit = maxP.coerceIn(16, items.size)
         activeSkidLimit = maxS.coerceIn(20, skids.size)
@@ -60,8 +87,19 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
 
     fun emitSparks(x: Float, y: Float, z: Float, count: Int = 8) {
         repeat(count) {
-            val a = rand() * 6.28318f; val s = 4f + rand() * 11f
-            emit(ParticleKind.SPARK, x, y, z, cos(a) * s, 2.2f + rand() * 4.5f, sin(a) * s, 0.17f, 0.34f)
+            val a = rand() * 6.28318f; val s = 5.5f + rand() * 13.5f
+            emit(ParticleKind.SPARK, x, y, z, cos(a) * s, 2.4f + rand() * 5.2f, sin(a) * s, 0.16f, 0.34f + rand() * 0.12f)
+        }
+    }
+
+    fun emitDust(x: Float, y: Float, z: Float, vx: Float, vz: Float, size: Float = 0.56f, life: Float = 0.58f) {
+        emit(ParticleKind.DUST, x, y, z, vx, 0.65f + rand() * 0.6f, vz, size, life)
+    }
+
+    fun emitDebris(x: Float, y: Float, z: Float, vx: Float, vz: Float, count: Int = 2) {
+        repeat(count) {
+            val a = rand() * 6.28318f; val s = 2.0f + rand() * 4.5f
+            emit(ParticleKind.DEBRIS, x, y, z, vx + cos(a) * s, 2.2f + rand() * 2.8f, vz + sin(a) * s, 0.14f, 0.42f)
         }
     }
 
@@ -94,6 +132,24 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
                     p.vy += 1.4f * dt
                     p.size += dt * 1.2f
                 }
+                ParticleKind.SPRAY -> {
+                    p.vy -= 5.2f * dt
+                    p.vx *= 0.92f; p.vz *= 0.92f
+                    p.size += dt * 1.45f
+                }
+                ParticleKind.DUST -> {
+                    p.vx *= 0.91f; p.vz *= 0.91f
+                    p.vy *= 0.95f
+                    p.size += dt * 2.15f
+                }
+                ParticleKind.DEBRIS -> {
+                    p.vy -= 12.5f * dt
+                    if (p.y < 0.04f) {
+                        p.y = 0.04f
+                        p.vy = -p.vy * 0.35f
+                        p.vx *= 0.72f; p.vz *= 0.72f
+                    }
+                }
             }
         }
         activeCount = alive
@@ -104,7 +160,7 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
                 sk.active = false
                 continue
             }
-            sk.alpha -= dt * 0.018f // Accumulate visibly across braking zones & corner exits
+            sk.alpha -= dt * 0.024f // Fade smoothly after braking zones & drifts
             if (sk.alpha <= 0f) sk.active = false
         }
     }

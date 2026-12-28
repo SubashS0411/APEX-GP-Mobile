@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -36,10 +37,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.career.WeekendPayout
+import com.example.game.AssistLevel
 import com.example.game.CameraMode
 import com.example.game.DriverRaceStanding
 import com.example.game.GraphicsQuality
-import com.example.career.WeekendPayout
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.BgCarbon
 import com.example.ui.theme.FastestPurple
@@ -55,6 +57,8 @@ import com.example.ui.theme.TextSecondary
 fun PauseMenu(
     cameraMode: CameraMode,
     quality: GraphicsQuality,
+    assistLevel: AssistLevel,
+    autoThrottle: Boolean,
     muted: Boolean,
     showPerfOverlay: Boolean,
     tiltEnabled: Boolean,
@@ -64,75 +68,115 @@ fun PauseMenu(
     onExit: () -> Unit,
     onCycleCamera: () -> Unit,
     onSelectQuality: (GraphicsQuality) -> Unit,
+    onSelectAssist: (AssistLevel) -> Unit,
+    onToggleAutoThrottle: () -> Unit,
     onToggleMute: () -> Unit,
     onTogglePerfOverlay: () -> Unit,
-    onToggleTilt: () -> Unit
+    onToggleTilt: () -> Unit,
+    onOpenPhotoMode: () -> Unit
 ) {
     BackHandler(onBack = onResume)
     Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xBC0A0D12)),
+        modifier = Modifier.fillMaxSize().background(Color(0xC20A0D12)).safeDrawingPadding().padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
+        Row(
             modifier = Modifier
-                .widthIn(max = 370.dp)
+                .widthIn(max = 680.dp)
                 .fillMaxWidth()
-                .padding(18.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(PanelGraphite)
                 .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("PAUSED", style = MaterialTheme.typography.headlineLarge.copy(color = TextPrimary))
-            Text("GRAPHICS QUALITY", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, letterSpacing = 1.sp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (q in GraphicsQuality.entries) {
-                    val active = q == quality
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("pause_gfx_${q.name.lowercase()}")
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) AccentCyan.copy(alpha = 0.22f) else BgCarbon)
-                            .border(1.dp, if (active) AccentCyan else HairlineBorder, RoundedCornerShape(10.dp))
-                            .clickable { onSelectQuality(q) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (q == GraphicsQuality.MEDIUM) "MED" else q.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (active) AccentCyan else TextPrimary,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+            // LEFT COLUMN: Graphics, Assists & Auto-Gas
+            Column(modifier = Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("PAUSED", style = MaterialTheme.typography.headlineLarge.copy(color = TextPrimary))
+
+                Text("GRAPHICS QUALITY", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, letterSpacing = 1.sp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (q in GraphicsQuality.entries) {
+                        val active = q == quality
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("pause_gfx_${q.name.lowercase()}")
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) AccentCyan.copy(alpha = 0.22f) else BgCarbon)
+                                .border(1.dp, if (active) AccentCyan else HairlineBorder, RoundedCornerShape(10.dp))
+                                .clickable { onSelectQuality(q) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (q == GraphicsQuality.MEDIUM) "MED" else q.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (active) AccentCyan else TextPrimary,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                )
                             )
-                        )
+                        }
+                    }
+                }
+
+                Text("DRIVING ASSISTS", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, letterSpacing = 1.sp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (a in AssistLevel.entries) {
+                        val active = a == assistLevel
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("pause_assist_${a.name.lowercase()}")
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) SignalGreen.copy(alpha = 0.22f) else BgCarbon)
+                                .border(1.dp, if (active) SignalGreen else HairlineBorder, RoundedCornerShape(10.dp))
+                                .clickable { onSelectAssist(a) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = a.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (active) SignalGreen else TextPrimary,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                )
+                            )
+                        }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickTile("CAMERA", cameraMode.label, false, "pause_cam_btn", onCycleCamera, Modifier.weight(1f))
-                QuickTile("PERF HUD", if (showPerfOverlay) "ON" else "OFF", showPerfOverlay, "pause_perf_btn", onTogglePerfOverlay, Modifier.weight(1f))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickTile("SOUND", if (muted) "OFF" else "ON", !muted, "pause_mute_btn", onToggleMute, Modifier.weight(1f))
-                if (tiltSupported) {
-                    QuickTile("STEER", if (tiltEnabled) "TILT" else "TOUCH", tiltEnabled, "pause_tilt_btn", onToggleTilt, Modifier.weight(1f))
+
+            // RIGHT COLUMN: Quick toggles & actions
+            Column(modifier = Modifier.weight(0.95f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickTile("CAMERA", cameraMode.label, false, "pause_cam_btn", onCycleCamera, Modifier.weight(1f))
+                    QuickTile("AUTO-GAS", if (autoThrottle) "ON" else "OFF", autoThrottle, "pause_auto_gas_btn", onToggleAutoThrottle, Modifier.weight(1f))
                 }
-            }
-            Spacer(Modifier.height(2.dp))
-            Button(
-                onClick = onResume,
-                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("resume_btn")
-            ) { Text("RESUME", fontWeight = FontWeight.Bold) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRestart, modifier = Modifier.weight(1f).height(48.dp).testTag("restart_btn")) {
-                    Text("RESTART", color = TextPrimary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickTile("PERF HUD", if (showPerfOverlay) "ON" else "OFF", showPerfOverlay, "pause_perf_btn", onTogglePerfOverlay, Modifier.weight(1f))
+                    QuickTile("SOUND", if (muted) "OFF" else "ON", !muted, "pause_mute_btn", onToggleMute, Modifier.weight(1f))
                 }
-                OutlinedButton(onClick = onExit, modifier = Modifier.weight(1f).height(48.dp).testTag("exit_race_btn")) {
-                    Text("EXIT", color = TextSecondary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickTile("PHOTO", "ORBIT", false, "pause_photo_btn", onOpenPhotoMode, Modifier.weight(1f))
+                    if (tiltSupported) {
+                        QuickTile("STEERING", if (tiltEnabled) "TILT" else "TOUCH", tiltEnabled, "pause_tilt_btn", onToggleTilt, Modifier.weight(1f))
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Button(
+                    onClick = onResume,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("resume_btn")
+                ) { Text("RESUME", fontWeight = FontWeight.Bold) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onRestart, modifier = Modifier.weight(1f).height(48.dp).testTag("restart_btn")) {
+                        Text("RESTART", color = TextPrimary)
+                    }
+                    OutlinedButton(onClick = onExit, modifier = Modifier.weight(1f).height(48.dp).testTag("exit_race_btn")) {
+                        Text("EXIT", color = TextSecondary)
+                    }
                 }
             }
         }
@@ -143,7 +187,7 @@ fun PauseMenu(
 private fun QuickTile(label: String, value: String, hi: Boolean, tag: String, onClick: () -> Unit, modifier: Modifier) {
     Column(
         modifier = modifier
-            .height(52.dp)
+            .height(48.dp)
             .testTag(tag)
             .clip(RoundedCornerShape(10.dp))
             .background(if (hi) AccentCyan.copy(alpha = 0.16f) else BgCarbon)
@@ -152,8 +196,8 @@ private fun QuickTile(label: String, value: String, hi: Boolean, tag: String, on
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary))
-        Text(value, style = MaterialTheme.typography.labelLarge.copy(color = if (hi) AccentCyan else TextPrimary))
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
+        Text(value, style = MaterialTheme.typography.labelLarge.copy(color = if (hi) AccentCyan else TextPrimary, fontSize = 12.sp))
     }
 }
 
@@ -173,53 +217,93 @@ fun ResultsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xC20A0D12))
+            .background(Color(0xC60A0D12))
             .safeDrawingPadding()
-            .padding(16.dp),
+            .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
+        Row(
             modifier = Modifier
-                .widthIn(max = 480.dp)
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(PanelGraphite)
                 .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text(circuitName.uppercase(), style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.2.sp))
-                    Text("FINISHED P${player?.position ?: "-"}", style = MaterialTheme.typography.headlineLarge.copy(color = TextPrimary))
+            // LEFT: Finish summary, payout, lap times & buttons
+            Column(modifier = Modifier.weight(0.95f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text(circuitName.uppercase(), style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.2.sp))
+                        Text("FINISHED P${player?.position ?: "-"}", style = MaterialTheme.typography.headlineLarge.copy(color = TextPrimary))
+                    }
+                    Icon(
+                        Icons.Filled.EmojiEvents, contentDescription = "Finish trophy",
+                        tint = when (player?.position) { 1 -> SignalGold; 2 -> Color(0xFFE2E8F0); 3 -> Color(0xFFCD7F32); else -> TextSecondary },
+                        modifier = Modifier.size(36.dp)
+                    )
                 }
-                Icon(
-                    Icons.Filled.EmojiEvents, contentDescription = "Finish trophy",
-                    tint = when (player?.position) { 1 -> SignalGold; 2 -> Color(0xFFE2E8F0); 3 -> Color(0xFFCD7F32); else -> TextSecondary },
-                    modifier = Modifier.size(38.dp)
-                )
+
+                if (isCareerRace && payout != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(BgCarbon)
+                            .border(0.75.dp, AccentCyan.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        PayoutPill("+${payout.championshipPoints}", "PTS", AccentCyan)
+                        PayoutPill("+$${payout.totalMoney / 1000}K", "EARNED", SignalGreen)
+                        PayoutPill("+${payout.rdPoints}", "R&D", SignalGold)
+                        PayoutPill("${if (payout.reputationDelta >= 0) "+" else ""}${payout.reputationDelta}", "REP", TextPrimary)
+                    }
+                }
+
+                player?.let { p ->
+                    if (p.lapTimes.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            p.lapTimes.forEachIndexed { idx, lt ->
+                                val isBest = lt == p.bestLapSec
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isBest) FastestPurple.copy(alpha = 0.28f) else BgCarbon)
+                                        .padding(vertical = 5.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text("L${idx + 1}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
+                                    Text(formatTime(lt), style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 10.sp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onRaceAgain, modifier = Modifier.weight(1f).height(48.dp).testTag("race_again_btn")) {
+                        Icon(Icons.Filled.Replay, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AGAIN", color = TextPrimary)
+                    }
+                    Button(
+                        onClick = onContinueToPaddock,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
+                        modifier = Modifier.weight(1.35f).height(48.dp).testTag("continue_paddock_btn")
+                    ) {
+                        Text(if (isCareerRace) "TO PADDOCK" else "MAIN MENU", fontWeight = FontWeight.Bold)
+                    }
+                }
             }
 
-            // Career Weekend Payout Breakdown
-            if (isCareerRace && payout != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(BgCarbon)
-                        .border(0.75.dp, AccentCyan.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    PayoutPill("+${payout.championshipPoints}", "PTS", AccentCyan)
-                    PayoutPill("+$${payout.totalMoney / 1000}K", "EARNED", SignalGreen)
-                    PayoutPill("+${payout.rdPoints}", "R&D", SignalGold)
-                    PayoutPill("${if (payout.reputationDelta >= 0) "+" else ""}${payout.reputationDelta}", "REP", TextPrimary)
-                }
-            }
-
-            // 4-car Classification
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            // RIGHT: 4-car Classification with tyre compound & pit stops
+            Column(modifier = Modifier.weight(1.05f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("CLASSIFICATION", style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.sp))
                 for (row in leaderboard) {
                     val isFl = row.id == fastestLapHolderId
                     Row(
@@ -227,55 +311,41 @@ fun ResultsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (row.isPlayer) RacingRed.copy(alpha = 0.24f) else BgCarbon)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("P${row.position}", style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary), modifier = Modifier.width(30.dp))
+                        Text("P${row.position}", style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary), modifier = Modifier.width(28.dp))
                         Box(Modifier.size(width = 4.dp, height = 16.dp).background(Color(row.colorArgb)))
                         Spacer(Modifier.width(8.dp))
-                        Text(row.name, style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontSize = 14.sp), modifier = Modifier.weight(1f))
+                        Text(row.name, style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary), modifier = Modifier.weight(1f))
+                        // Tyre compound dot + pit count
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(row.tyreCompound.colorArgb))
+                        )
+                        Text(
+                            " ${row.pitStops}P",
+                            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp),
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
                         if (isFl) {
-                            Text("FL", style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontWeight = FontWeight.Bold),
-                                modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(3.dp)).background(FastestPurple).padding(horizontal = 5.dp, vertical = 1.dp))
+                            Text(
+                                "FL",
+                                style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontWeight = FontWeight.Bold, fontSize = 8.sp),
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(FastestPurple)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
                         }
                         Text(
                             if (row.position == 1 && row.finished) formatTime(row.totalTimeSec) else "+%.2fs".format(row.gapSeconds),
                             style = MaterialTheme.typography.labelMedium.copy(color = TextPrimary)
                         )
                     }
-                }
-            }
-
-            // Player per-lap times
-            player?.let { p ->
-                if (p.lapTimes.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        p.lapTimes.forEachIndexed { idx, lt ->
-                            val isBest = lt == p.bestLapSec
-                            Column(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(if (isBest) FastestPurple.copy(alpha = 0.28f) else BgCarbon).padding(vertical = 5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text("L${idx + 1}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
-                                Text(formatTime(lt), style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onRaceAgain, modifier = Modifier.weight(1f).height(48.dp).testTag("race_again_btn")) {
-                    Icon(Icons.Filled.Replay, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("AGAIN", color = TextPrimary)
-                }
-                Button(
-                    onClick = onContinueToPaddock,
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                    modifier = Modifier.weight(1.4f).height(48.dp).testTag("continue_paddock_btn")
-                ) {
-                    Text(if (isCareerRace) "TO PADDOCK" else "MAIN MENU", fontWeight = FontWeight.Bold)
                 }
             }
         }

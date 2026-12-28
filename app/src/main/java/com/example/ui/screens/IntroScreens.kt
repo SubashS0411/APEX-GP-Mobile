@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +19,17 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -45,18 +51,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import com.example.career.CareerLogic
 import com.example.data.CareerProfile
 import com.example.game.GraphicsQuality
 import com.example.game.TimeOfDayPreset
+import com.example.game.WeatherPreset
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.BgCarbon
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.PanelGlass
 import com.example.ui.theme.PanelGraphite
 import com.example.ui.theme.RacingRed
+import com.example.ui.theme.SignalGold
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
@@ -70,17 +76,21 @@ fun LoadingScreen(progress: Float) {
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 320.dp).padding(24.dp),
+            modifier = Modifier.widthIn(max = 380.dp).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("APEX", style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = 40.sp, letterSpacing = 3.sp))
+                Box(
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(RacingRed).padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("GP", style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = 30.sp))
+                }
+            }
             Text(
-                text = "APEX GRAND PRIX",
-                style = MaterialTheme.typography.headlineLarge.copy(color = TextPrimary, letterSpacing = 3.sp)
-            )
-            Text(
-                text = "BUILDING PROCEDURAL CIRCUITS",
-                style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.5.sp)
+                text = "BUILDING PROCEDURAL CIRCUITS & WEATHER SYSTEM",
+                style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.4.sp)
             )
             Box(
                 modifier = Modifier
@@ -105,170 +115,238 @@ fun IntroScreen(
     existingCareer: CareerProfile?,
     quality: GraphicsQuality,
     timeOfDay: TimeOfDayPreset,
+    weatherPreset: WeatherPreset,
     onSelectQuality: (GraphicsQuality) -> Unit,
     onSelectTimeOfDay: (TimeOfDayPreset) -> Unit,
+    onSelectWeatherPreset: (WeatherPreset) -> Unit,
     onContinueCareer: () -> Unit,
     onNewCareer: () -> Unit,
-    onQuickRace: () -> Unit
+    onQuickRace: () -> Unit,
+    onOpenShowroom: () -> Unit
 ) {
     var showControls by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0x660E1116), Color(0x1E0E1116), Color(0xE00E1116))))
+            .background(
+                Brush.horizontalGradient(
+                    listOf(Color(0xDC0E1116), Color(0x700E1116), Color(0xCC0E1116))
+                )
+            )
             .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
-        // Top minimal telemetry pill
         Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .clip(RoundedCornerShape(20.dp))
-                .background(PanelGlass)
-                .border(0.75.dp, HairlineBorder, RoundedCornerShape(20.dp))
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(AccentCyan))
-            Text(
-                text = "6 CIRCUITS · MULTI-SEASON CAREER · 3 LAPS",
-                style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, letterSpacing = 1.sp)
-            )
-        }
-
-        // Bottom hero & clean primary CTAs
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .widthIn(max = 500.dp)
-                .fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("APEX", style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = 50.sp, letterSpacing = 3.sp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(RacingRed)
-                        .padding(horizontal = 10.dp, vertical = 2.dp)
-                ) {
-                    Text("GP", style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = 38.sp))
-                }
-            }
-            Text(
-                text = "CAREER EDITION",
-                style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan, letterSpacing = 4.sp)
-            )
-            // Compact live Time-of-Day & Graphics Quality selectors (48dp touch targets)
-            Row(
+            // LEFT PANE: Brand hero & live environment/weather/quality selectors
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                    .weight(1.25f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.Start
             ) {
-                for (preset in TimeOfDayPreset.entries) {
-                    PresetChip(
-                        label = preset.label,
-                        selected = preset == timeOfDay,
-                        tag = "tod_${preset.name.lowercase()}",
-                        onClick = { onSelectTimeOfDay(preset) }
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-            ) {
-                for (q in GraphicsQuality.entries) {
-                    PresetChip(
-                        label = q.label,
-                        selected = q == quality,
-                        tag = "intro_gfx_${q.name.lowercase()}",
-                        onClick = { onSelectQuality(q) }
-                    )
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-
-            if (existingCareer != null) {
-                Button(
-                    onClick = onContinueCareer,
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(54.dp).testTag("continue_career_button")
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(PanelGlass)
+                        .border(0.75.dp, HairlineBorder, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(AccentCyan))
                     Text(
-                        "CONTINUE CAREER · S${existingCareer.season} R${existingCareer.currentRound.coerceAtMost(6)}",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        text = "6 CIRCUITS · DYNAMIC RAIN · 2.5s PIT STOPS",
+                        style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, letterSpacing = 1.sp, fontSize = 9.sp)
                     )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = onNewCareer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("new_career_button")
+
+                Spacer(Modifier.height(8.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "APEX",
+                        style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = 46.sp, letterSpacing = 3.sp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(RacingRed)
+                            .padding(horizontal = 10.dp, vertical = 2.dp)
                     ) {
-                        Text("NEW CAREER", style = MaterialTheme.typography.labelMedium.copy(color = TextPrimary))
+                        Text("GP", style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = 36.sp))
+                    }
+                    Text(
+                        "LANDSCAPE EDITION",
+                        style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 2.sp),
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Weather selector
+                SelectorLabel("WEATHER FORECAST")
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (wp in WeatherPreset.entries) {
+                        val accent = when (wp) {
+                            WeatherPreset.WET -> Color(0xFF38BDF8)
+                            WeatherPreset.DRY -> SignalGold
+                            WeatherPreset.DYNAMIC -> AccentCyan
+                        }
+                        PresetChip(
+                            label = wp.label,
+                            selected = wp == weatherPreset,
+                            accentColor = accent,
+                            tag = "weather_${wp.name.lowercase()}",
+                            onClick = { onSelectWeatherPreset(wp) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                // Time-of-Day selector
+                SelectorLabel("TIME OF DAY")
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (preset in TimeOfDayPreset.entries) {
+                        PresetChip(
+                            label = preset.label,
+                            selected = preset == timeOfDay,
+                            tag = "tod_${preset.name.lowercase()}",
+                            onClick = { onSelectTimeOfDay(preset) }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                // Quality selector
+                SelectorLabel("GRAPHICS QUALITY")
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (q in GraphicsQuality.entries) {
+                        PresetChip(
+                            label = q.label,
+                            selected = q == quality,
+                            tag = "intro_gfx_${q.name.lowercase()}",
+                            onClick = { onSelectQuality(q) }
+                        )
+                    }
+                }
+            }
+
+            // RIGHT PANE: Primary CTAs
+            Column(
+                modifier = Modifier
+                    .weight(0.75f)
+                    .widthIn(max = 320.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(PanelGlass)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (existingCareer != null) {
+                    Button(
+                        onClick = onContinueCareer,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("continue_career_button")
+                    ) {
+                        Icon(Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "CONTINUE · S${existingCareer.season} R${existingCareer.currentRound.coerceAtMost(6)}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        )
                     }
                     Button(
                         onClick = onQuickRace,
                         colors = ButtonDefaults.buttonColors(containerColor = RacingRed, contentColor = TextPrimary),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("quick_race_button")
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("quick_race_button")
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("QUICK RACE", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        Text("QUICK 3-LAP RACE", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                    }
+                    OutlinedButton(
+                        onClick = onNewCareer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("new_career_button")
+                    ) {
+                        Text("NEW CAREER", style = MaterialTheme.typography.labelMedium.copy(color = TextPrimary))
+                    }
+                } else {
+                    Button(
+                        onClick = onNewCareer,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("new_career_button")
+                    ) {
+                        Icon(Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("START CAREER", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+                    Button(
+                        onClick = onQuickRace,
+                        colors = ButtonDefaults.buttonColors(containerColor = RacingRed, contentColor = TextPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("quick_race_button")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("QUICK 3-LAP RACE", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     }
                 }
-            } else {
-                Button(
-                    onClick = onNewCareer,
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(54.dp).testTag("new_career_button")
-                ) {
-                    Icon(Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("START CAREER", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                }
-                Button(
-                    onClick = onQuickRace,
-                    colors = ButtonDefaults.buttonColors(containerColor = RacingRed, contentColor = TextPrimary),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("quick_race_button")
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("QUICK 3-LAP RACE", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                }
-            }
 
-            OutlinedButton(
-                onClick = { showControls = true },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("controls_guide_button")
-            ) {
-                Icon(Icons.Filled.Tune, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("CONTROLS", style = MaterialTheme.typography.labelMedium.copy(color = TextSecondary))
+                OutlinedButton(
+                    onClick = onOpenShowroom,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("intro_showroom_button")
+                ) {
+                    Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("GARAGE SHOWROOM", style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan, fontWeight = FontWeight.Bold))
+                }
+
+                OutlinedButton(
+                    onClick = { showControls = true },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("controls_guide_button")
+                ) {
+                    Icon(Icons.Filled.Tune, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("CONTROLS & PIT GUIDE", style = MaterialTheme.typography.labelMedium.copy(color = TextSecondary))
+                }
             }
         }
 
         if (showControls) {
             BackHandler { showControls = false }
             Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xC00B0D12)).clickable { showControls = false },
+                modifier = Modifier.fillMaxSize().background(Color(0xC80B0D12)).clickable { showControls = false },
                 contentAlignment = Alignment.Center
             ) {
-                Column(
+                Row(
                     modifier = Modifier
-                        .widthIn(max = 380.dp)
+                        .widthIn(max = 620.dp)
                         .fillMaxWidth()
                         .padding(16.dp)
                         .clip(RoundedCornerShape(16.dp))
@@ -276,20 +354,29 @@ fun IntroScreen(
                         .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
                         .clickable(enabled = false) {}
                         .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("CONTROLS", style = MaterialTheme.typography.headlineMedium.copy(color = TextPrimary))
-                    GuideLine("Steer", "◀ / ▶ Buttons or Tilt toggle")
-                    GuideLine("Gas / Brake", "Right-hand pedals (multi-touch)")
-                    GuideLine("Drift", "Hold DRIFT into hairpins for smoke")
-                    GuideLine("Boost / ERS", "Hold BOOST on straights (+41 km/h)")
-                    GuideLine("Camera / Quality", "Top-right icons & Pause menu")
-                    Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = { showControls = false },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("controls_close_btn")
-                    ) { Text("CLOSE", fontWeight = FontWeight.Bold) }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("CONTROLS", style = MaterialTheme.typography.headlineMedium.copy(color = TextPrimary))
+                        GuideLine("Steer", "◀ / ▶ Buttons or Tilt toggle")
+                        GuideLine("Gas / Brake", "Right-hand pedals or AUTO-GAS")
+                        GuideLine("Drift", "Hold DRIFT into tight hairpins")
+                        GuideLine("Boost / ERS", "Hold BOOST on straights (+41 km/h)")
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("WEATHER & PIT STOPS", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan))
+                        GuideLine("Red Slick (S)", "Fastest dry · slips in rain")
+                        GuideLine("Green Inter (I)", "High grip in showers & wet track")
+                        GuideLine("Pit Entry", "Keep right along straight when told BOX")
+                        GuideLine("2.5s Pit Box", "Tap SLICK or INTER during stop")
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = { showControls = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("controls_close_btn")
+                        ) { Text("GOT IT", fontWeight = FontWeight.Bold) }
+                    }
                 }
             }
         }
@@ -297,14 +384,29 @@ fun IntroScreen(
 }
 
 @Composable
-private fun PresetChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+private fun SelectorLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp, letterSpacing = 1.2.sp),
+        modifier = Modifier.padding(bottom = 3.dp)
+    )
+}
+
+@Composable
+private fun PresetChip(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    accentColor: Color = AccentCyan,
+    onClick: () -> Unit
+) {
     Box(
         modifier = Modifier
             .height(48.dp)
             .testTag(tag)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) AccentCyan.copy(alpha = 0.24f) else PanelGlass)
-            .border(1.dp, if (selected) AccentCyan else HairlineBorder, RoundedCornerShape(10.dp))
+            .background(if (selected) accentColor.copy(alpha = 0.24f) else PanelGlass)
+            .border(1.dp, if (selected) accentColor else HairlineBorder, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
@@ -312,9 +414,9 @@ private fun PresetChip(label: String, selected: Boolean, tag: String, onClick: (
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                color = if (selected) AccentCyan else TextSecondary,
+                color = if (selected) accentColor else TextSecondary,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                letterSpacing = 0.8.sp
+                letterSpacing = 0.7.sp
             )
         )
     }
@@ -323,97 +425,169 @@ private fun PresetChip(label: String, selected: Boolean, tag: String, onClick: (
 @Composable
 private fun GuideLine(k: String, v: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(k, style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan))
-        Text(v, style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary))
+        Text(k, style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan, fontSize = 11.sp))
+        Text(v, style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 11.sp))
     }
 }
 
 @Composable
 fun NewCareerScreen(
     onBack: () -> Unit,
-    onConfirm: (name: String, code: String, helmetColor: Long, teamId: String) -> Unit
+    onConfirm: (
+        name: String,
+        code: String,
+        helmetColor: Long,
+        teamId: String,
+        primaryColor: Long,
+        secondaryColor: Long
+    ) -> Unit
 ) {
     BackHandler(onBack = onBack)
     var name by remember { mutableStateOf("A. Mercer") }
     var code by remember { mutableStateOf("MER") }
     val starterTeams = remember { CareerLogic.initialTeams().filter { it.tier <= 2 } }
     var selectedTeamId by remember { mutableStateOf(starterTeams.first().id) }
+    val selectedTeam = starterTeams.firstOrNull { it.id == selectedTeamId } ?: starterTeams.first()
+
+    var customPrimary by remember { mutableStateOf(selectedTeam.primaryColorArgb) }
+    var customSecondary by remember { mutableStateOf(selectedTeam.accentColorArgb) }
+    var customHelmet by remember { mutableStateOf(0xFF00E5FFL) }
+    var hasEditedColors by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xD90E1116))
+            .background(Color(0xDC0E1116))
             .safeDrawingPadding()
-            .padding(18.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
+        Row(
             modifier = Modifier
-                .widthIn(max = 460.dp)
+                .widthIn(max = 860.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(PanelGraphite)
                 .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("NEW CAREER DRIVER", style = MaterialTheme.typography.headlineMedium.copy(color = TextPrimary))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { if (it.length <= 16) name = it },
-                    label = { Text("Driver Name") },
-                    singleLine = true,
-                    modifier = Modifier.weight(2f).testTag("driver_name_input")
-                )
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { if (it.length <= 3) code = it.uppercase() },
-                    label = { Text("Tag") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f).testTag("driver_code_input")
-                )
-            }
+            // Left: Driver Identity, Rookie Team Picker & CTAs
+            Column(
+                modifier = Modifier
+                    .weight(0.95f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("NEW CAREER DRIVER", style = MaterialTheme.typography.headlineSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { if (it.length <= 16) name = it },
+                        label = { Text("Driver Name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.5f).testTag("driver_name_input")
+                    )
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { if (it.length <= 3) code = it.uppercase() },
+                        label = { Text("Tag") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.75f).testTag("driver_code_input")
+                    )
+                }
 
-            Text("CHOOSE ROOKIE TEAM", style = MaterialTheme.typography.labelMedium.copy(color = AccentCyan))
-            for (team in starterTeams) {
-                val selected = team.id == selectedTeamId
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) Color(team.primaryColorArgb).copy(alpha = 0.22f) else BgCarbon)
-                        .border(if (selected) 1.5.dp else 0.75.dp, if (selected) Color(team.primaryColorArgb) else HairlineBorder, RoundedCornerShape(10.dp))
-                        .clickable { selectedTeamId = team.id }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.size(width = 6.dp, height = 28.dp).background(Color(team.primaryColorArgb)))
-                        Column {
-                            Text(team.name, style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
-                            Text(
-                                "Car Rating ${CareerLogic.teamOverallRating(team)} · Objective Top ${when (team.tier) { 2 -> 3; else -> 4 }}",
-                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                Text("CHOOSE ROOKIE TEAM", style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.sp))
+                for (team in starterTeams) {
+                    val selected = team.id == selectedTeamId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) Color(team.primaryColorArgb).copy(alpha = 0.22f) else BgCarbon)
+                            .border(
+                                if (selected) 1.5.dp else 0.75.dp,
+                                if (selected) Color(team.primaryColorArgb) else HairlineBorder,
+                                RoundedCornerShape(10.dp)
                             )
+                            .clickable {
+                                selectedTeamId = team.id
+                                if (!hasEditedColors) {
+                                    customPrimary = team.primaryColorArgb
+                                    customSecondary = team.accentColorArgb
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("starter_team_${team.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(width = 5.dp, height = 24.dp).background(Color(team.primaryColorArgb)))
+                            Column {
+                                Text(team.name, style = MaterialTheme.typography.titleSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
+                                Text(
+                                    "Rating ${CareerLogic.teamOverallRating(team)} · Top ${when (team.tier) { 2 -> 3; else -> 4 }}",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 10.sp)
+                                )
+                            }
                         }
+                        Text("T${team.tier}", style = MaterialTheme.typography.labelLarge.copy(color = Color(team.primaryColorArgb)))
                     }
-                    Text("TIER ${team.tier}", style = MaterialTheme.typography.labelSmall.copy(color = Color(team.primaryColorArgb), fontWeight = FontWeight.Bold))
+                }
+
+                Spacer(Modifier.height(2.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onBack,
+                        modifier = Modifier.weight(0.9f).height(48.dp).testTag("new_career_back_btn")
+                    ) { Text("BACK", color = TextPrimary) }
+                    Button(
+                        onClick = {
+                            onConfirm(
+                                name,
+                                code,
+                                customHelmet,
+                                selectedTeamId,
+                                if (hasEditedColors) customPrimary else 0L,
+                                if (hasEditedColors) customSecondary else 0L
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
+                        modifier = Modifier.weight(1.4f).height(48.dp).testTag("sign_starter_contract_btn")
+                    ) { Text("SIGN & ENTER", fontWeight = FontWeight.Bold) }
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = onBack,
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("new_career_back_btn")
-                ) { Text("BACK", color = TextPrimary) }
-                Button(
-                    onClick = { onConfirm(name, code, 0xFF00E5FFL, selectedTeamId) },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = BgCarbon),
-                    modifier = Modifier.weight(1.4f).height(48.dp).testTag("sign_starter_contract_btn")
-                ) { Text("SIGN & ENTER PADDOCK", fontWeight = FontWeight.Bold) }
-            }
+            // Right: Live 3D Custom Car Livery Editor
+            LiveryEditorSection(
+                teamId = selectedTeam.id,
+                carNumber = selectedTeam.carNumber,
+                primaryArgb = customPrimary,
+                secondaryArgb = customSecondary,
+                helmetArgb = customHelmet,
+                onSelectPrimary = {
+                    customPrimary = it
+                    hasEditedColors = true
+                },
+                onSelectSecondary = {
+                    customSecondary = it
+                    hasEditedColors = true
+                },
+                onSelectHelmet = {
+                    customHelmet = it
+                },
+                onResetTeamDefault = {
+                    customPrimary = selectedTeam.primaryColorArgb
+                    customSecondary = selectedTeam.accentColorArgb
+                    customHelmet = 0xFF00E5FFL
+                    hasEditedColors = false
+                },
+                modifier = Modifier
+                    .weight(1.05f)
+                    .verticalScroll(rememberScrollState())
+            )
         }
     }
 }

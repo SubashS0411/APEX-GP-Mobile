@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.game.AppScreen
@@ -17,13 +19,17 @@ import com.example.data.DriverStandingEntity
 import com.example.data.RaceResultEntity
 import com.example.data.SettingsStore
 import com.example.data.TeamEntity
+import com.example.game.AssistLevel
 import com.example.game.GameEngine
 import com.example.game.GraphicsQuality
 import com.example.game.TimeOfDayPreset
+import com.example.game.TyreCompound
+import com.example.game.WeatherPreset
 import com.example.game.effects.Audio
 import com.example.game.effects.Haptics
 import com.example.game.input.TiltSteering
 import com.example.game.track.CircuitLibrary
+import com.example.ui.render.DeviceTierDetector
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -75,19 +81,45 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     private val _statusToast = MutableStateFlow<String?>(null)
     val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
 
+    private val _photoMode = MutableStateFlow(false)
+    val photoMode: StateFlow<Boolean> = _photoMode.asStateFlow()
+
     private var activeCircuitId: String = CircuitLibrary.byRound(1).id
+    private var photoReturnScreen: AppScreen = AppScreen.RACING
+    private var showroomReturnScreen: AppScreen = AppScreen.INTRO
+    private var manualQualityOverride: Boolean = false
 
     init {
         audio.start()
         engine.onPlayerFinished = { orderIds, playerTotalSec, playerBestLap, fastestHolderId ->
             handleRaceFinished(orderIds, playerTotalSec, playerBestLap, fastestHolderId)
         }
-        // Hydrate saved GraphicsQuality, TimeOfDayPreset & Perf overlay from DataStore
+        // Auto-detect device hardware tier on launch using total RAM + CPU cores + bounded <1s math micro-benchmark
+        val am = application.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        val totalRamMb = if (am != null) {
+            am.getMemoryInfo(memInfo)
+            memInfo.totalMem / (1024L * 1024L)
+        } else {
+            4096L
+        }
+        val detected = DeviceTierDetector.detect(totalRamMb)
+        engine.perfMonitor.autoDetectedQuality = detected.recommendedQuality
+        engine.applyQuality(detected.recommendedQuality)
+
+        // Hydrate saved GraphicsQuality (only if user previously picked one), TimeOfDayPreset, WeatherPreset, Assists, Auto-Throttle & Perf overlay
         viewModelScope.launch {
+            manualQualityOverride = settingsStore.hasSavedQuality()
             settingsStore.settingsFlow.collect { s ->
-                engine.applyQuality(s.quality)
+                if (manualQualityOverride) {
+                    engine.applyQuality(s.quality)
+                }
                 engine.applyTimeOfDay(s.timeOfDay)
+                engine.applyWeatherPreset(s.weatherPreset)
+                engine.applyAssistLevel(s.assistLevel)
+                engine.applyAutoThrottle(s.autoThrottle)
                 engine.setPerfOverlayVisible(s.showPerfOverlay)
+                engine.applyCustomLivery(s.customPrimaryArgb, s.customSecondaryArgb, s.customHelmetArgb)
             }
         }
         // Progressive loading screen for procedural assets
@@ -104,7 +136,22 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openNewCareer() { _screen.value = AppScreen.NEW_CAREER }
 
+    fun openShowroom() {
+        showroomReturnScreen = if (_screen.value == AppScreen.CAREER_HUB) AppScreen.CAREER_HUB else AppScreen.INTRO
+        _photoMode.value = false
+        tiltSteering.stop()
+        engine.paused = true
+        _screen.value = AppScreen.GARAGE_SHOWROOM
+    }
+
+    fun exitShowroom() {
+        engine.paused = false
+        engine.demoMode = true
+        _screen.value = showroomReturnScreen
+    }
+
     fun openCareerHub() {
+        _photoMode.value = false
         tiltSteering.stop()
         engine.demoMode = true
         engine.paused = false
@@ -119,14 +166,24 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun returnToIntro() {
+        _photoMode.value = false
         tiltSteering.stop()
         engine.demoMode = true
         engine.paused = false
         _screen.value = AppScreen.INTRO
     }
 
-    fun createCareer(name: String, code: String, helmetColor: Long, teamId: String) {
+    fun createCareer(
+        name: String,
+        code: String,
+        helmetColor: Long,
+        teamId: String,
+        primaryColor: Long = 0L,
+        secondaryColor: Long = 0L
+    ) {
         viewModelScope.launch {
+            engine.applyCustomLivery(primaryColor, secondaryColor, helmetColor)
+            settingsStore.setCustomLivery(primaryColor, secondaryColor, helmetColor)
             repo.startNewCareer(name, code, helmetColor, teamId)
             _careerTab.value = CareerTab.OVERVIEW
             engine.previewCircuit(CircuitLibrary.byRound(1))
@@ -173,12 +230,14 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun restartCurrentRace() {
+        _photoMode.value = false
         if (engine.isCareerRace) launchCareerRace(profile.value?.currentRound)
         else launchQuickRace(activeCircuitId)
     }
 
     fun pauseRace() {
         if (_screen.value == AppScreen.RACING) {
+            _photoMode.value = false
             engine.paused = true
             tiltSteering.stop()
             _screen.value = AppScreen.PAUSED
@@ -187,26 +246,77 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resumeRace() {
         if (_screen.value == AppScreen.PAUSED) {
+            _photoMode.value = false
             engine.paused = false
             if (engine.tiltEnabled && tiltSteering.isSupported) tiltSteering.start()
             _screen.value = AppScreen.RACING
         }
     }
 
+    fun enterPhotoMode() {
+        if (_screen.value == AppScreen.RACING || _screen.value == AppScreen.PAUSED) {
+            photoReturnScreen = _screen.value
+            engine.paused = true
+            tiltSteering.stop()
+            _photoMode.value = true
+        }
+    }
+
+    fun exitPhotoMode() {
+        if (!_photoMode.value) return
+        _photoMode.value = false
+        if (photoReturnScreen == AppScreen.RACING) {
+            engine.paused = false
+            if (engine.tiltEnabled && tiltSteering.isSupported) tiltSteering.start()
+        }
+        _screen.value = photoReturnScreen
+    }
+
     fun toggleTilt() {
         if (!tiltSteering.isSupported) return
         engine.tiltEnabled = !engine.tiltEnabled
-        if (engine.tiltEnabled && _screen.value == AppScreen.RACING) tiltSteering.start() else tiltSteering.stop()
+        if (engine.tiltEnabled && _screen.value == AppScreen.RACING && !_photoMode.value) tiltSteering.start() else tiltSteering.stop()
     }
 
     fun setQuality(quality: GraphicsQuality) {
+        manualQualityOverride = true
         engine.applyQuality(quality)
         viewModelScope.launch { settingsStore.setQuality(quality) }
+    }
+
+    fun cycleQuality() {
+        val all = GraphicsQuality.entries
+        setQuality(all[(engine.quality.ordinal + 1) % all.size])
     }
 
     fun setTimeOfDay(preset: TimeOfDayPreset) {
         engine.applyTimeOfDay(preset)
         viewModelScope.launch { settingsStore.setTimeOfDay(preset) }
+    }
+
+    fun cycleTimeOfDay() {
+        val all = TimeOfDayPreset.entries
+        setTimeOfDay(all[(engine.timeOfDayPreset.ordinal + 1) % all.size])
+    }
+
+    fun setWeatherPreset(preset: WeatherPreset) {
+        engine.applyWeatherPreset(preset)
+        viewModelScope.launch { settingsStore.setWeatherPreset(preset) }
+    }
+
+    fun setAssistLevel(level: AssistLevel) {
+        engine.applyAssistLevel(level)
+        viewModelScope.launch { settingsStore.setAssistLevel(level) }
+    }
+
+    fun toggleAutoThrottle() {
+        val next = !engine.autoThrottle
+        engine.applyAutoThrottle(next)
+        viewModelScope.launch { settingsStore.setAutoThrottle(next) }
+    }
+
+    fun selectPitCompound(compound: TyreCompound) {
+        engine.selectPitCompound(compound)
     }
 
     fun togglePerfOverlay() {

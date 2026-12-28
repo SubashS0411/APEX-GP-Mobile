@@ -21,6 +21,12 @@ val SignalGreen = Color(0xFF22C55E)
 val SignalGold = Color(0xFFFACC15)
 val SignalOrange = Color(0xFFFF7A00)
 
+// Doppler Weather Radar Ramp (Light -> Moderate -> Heavy -> Storm Core)
+val RadarLightGreen = Color(0xFF22C55E)
+val RadarModYellow = Color(0xFFFACC15)
+val RadarHeavyOrange = Color(0xFFFF7A00)
+val RadarStormRed = Color(0xFFFF2A2A)
+
 // 4 Constructor Team Livery Colors
 val TeamVeloPrimary = Color(0xFFE11D2E)     // Scuderia Velo (Red/White)
 val TeamVeloAccent = Color(0xFFF8FAFC)

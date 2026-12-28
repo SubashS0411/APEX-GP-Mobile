@@ -15,7 +15,13 @@ class PerfMonitor {
     var drawOps: Int = 0
     var triangles: Int = 0
     var activeParticles: Int = 0
+    var dynamicScale: Float = 1.0f
+        private set
+    var textureMemoryBytes: Long = 0L
+    var envMapSize: Int = 256
+    var autoDetectedQuality: GraphicsQuality? = null
 
+    private var scaleAdjustAccum = 0f
     private var lowFpsDurationSec = 0f
     private var dismissedForQuality: GraphicsQuality? = null
 
@@ -31,6 +37,19 @@ class PerfMonitor {
         sumFps += instFps
         cursor = (cursor + 1) % window.size
         currentFps = (sumFps / filled).toInt()
+
+        // Dynamic resolution / detail scale governor (0.60 .. 1.00)
+        if (isRacing) {
+            scaleAdjustAccum += dt
+            if (scaleAdjustAccum >= SCALE_STEP_INTERVAL_SEC) {
+                scaleAdjustAccum = 0f
+                if (currentFps < SCALE_DOWN_FPS && dynamicScale > MIN_DYNAMIC_SCALE) {
+                    dynamicScale = (dynamicScale - SCALE_STEP).coerceAtLeast(MIN_DYNAMIC_SCALE)
+                } else if (currentFps >= SCALE_UP_FPS && dynamicScale < MAX_DYNAMIC_SCALE) {
+                    dynamicScale = (dynamicScale + SCALE_STEP * 0.6f).coerceAtMost(MAX_DYNAMIC_SCALE)
+                }
+            }
+        }
 
         if (isRacing && currentQuality.lowerTier() != null && dismissedForQuality != currentQuality) {
             if (currentFps < LOW_FPS_THRESHOLD) {
@@ -55,6 +74,8 @@ class PerfMonitor {
 
     fun onQualityChanged(newQuality: GraphicsQuality) {
         lowFpsDurationSec = 0f
+        dynamicScale = 1.0f
+        scaleAdjustAccum = 0f
         if (dismissedForQuality != newQuality) {
             dismissedForQuality = null
         }
@@ -66,6 +87,8 @@ class PerfMonitor {
         filled = 0
         sumFps = 0f
         currentFps = 60
+        dynamicScale = 1.0f
+        scaleAdjustAccum = 0f
         lowFpsDurationSec = 0f
     }
 
@@ -74,11 +97,21 @@ class PerfMonitor {
         drawOps = drawOps,
         triangles = triangles,
         activeParticles = activeParticles,
+        dynamicScale = dynamicScale,
+        textureMemoryBytes = textureMemoryBytes,
+        envMapSize = envMapSize,
+        autoDetectedQuality = autoDetectedQuality,
         suggestedLowerQuality = suggestedLowerQuality(currentQuality)
     )
 
     companion object {
         const val LOW_FPS_THRESHOLD = 40
         const val LOW_FPS_TRIGGER_SEC = 5.0f
+        const val MIN_DYNAMIC_SCALE = 0.60f
+        const val MAX_DYNAMIC_SCALE = 1.00f
+        const val SCALE_STEP = 0.08f
+        const val SCALE_DOWN_FPS = 36
+        const val SCALE_UP_FPS = 52
+        const val SCALE_STEP_INTERVAL_SEC = 0.75f
     }
 }

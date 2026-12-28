@@ -2,7 +2,7 @@ package com.example.game
 
 import androidx.compose.runtime.Immutable
 
-enum class AppScreen { LOADING, INTRO, NEW_CAREER, CAREER_HUB, RACING, PAUSED, RESULTS }
+enum class AppScreen { LOADING, INTRO, NEW_CAREER, CAREER_HUB, GARAGE_SHOWROOM, RACING, PAUSED, RESULTS }
 
 enum class CareerTab(val label: String) {
     OVERVIEW("PADDOCK"),
@@ -26,6 +26,37 @@ enum class TimeOfDayPreset(val label: String) {
     NIGHT("NIGHT")
 }
 
+enum class WeatherPreset(val label: String) {
+    DYNAMIC("DYNAMIC"),
+    DRY("DRY"),
+    WET("WET")
+}
+
+enum class WeatherCondition(val label: String) {
+    DRY("DRY"),
+    LIGHT_RAIN("LIGHT RAIN"),
+    HEAVY_RAIN("HEAVY RAIN"),
+    DRYING("DRYING")
+}
+
+enum class TyreCompound(val shortCode: String, val label: String, val colorArgb: Long) {
+    SLICK("S", "SLICK", 0xFFFF2A2AL),
+    INTERMEDIATE("I", "INTER", 0xFF22C55EL)
+}
+
+enum class PitState {
+    ON_TRACK,
+    IN_LANE,
+    BOXED,
+    EXITING
+}
+
+enum class AssistLevel(val label: String, val gripHelp: Float, val stabilityHelp: Float, val brakeAssist: Boolean) {
+    EASY("EASY", 1.08f, 1.25f, true),
+    MEDIUM("MED", 1.02f, 1.05f, false),
+    PRO("PRO", 1.00f, 1.00f, false)
+}
+
 enum class GraphicsQuality(
     val label: String,
     val aheadSegments: Int,
@@ -35,7 +66,7 @@ enum class GraphicsQuality(
     val filmGrain: Boolean,
     val chromaticBoost: Boolean,
     val crowdDensity: Int,      // rows per grandstand
-    val treeStride: Int,        // 1 = all, 2 = half, 3 = sparse, 0 = minimal
+    val treeStride: Int,        // 1 = all, 2 = half, 3 = sparse
     val maxParticles: Int,
     val maxSkids: Int,
     val lodCarDistance: Float,
@@ -48,28 +79,28 @@ enum class GraphicsQuality(
     LOW(
         label = "LOW", aheadSegments = 64, behindSegments = 8, shadowMode = 0,
         postFxEnabled = false, filmGrain = false, chromaticBoost = false,
-        crowdDensity = 1, treeStride = 3, maxParticles = 42, maxSkids = 45,
+        crowdDensity = 1, treeStride = 3, maxParticles = 48, maxSkids = 45,
         lodCarDistance = 42f, cloudCount = 3, birdCount = 0,
         drawAsphaltDetails = false, drawHorizonCity = false, drawHeatHaze = false
     ),
     MEDIUM(
         label = "MEDIUM", aheadSegments = 82, behindSegments = 10, shadowMode = 1,
         postFxEnabled = false, filmGrain = false, chromaticBoost = false,
-        crowdDensity = 2, treeStride = 2, maxParticles = 76, maxSkids = 90,
+        crowdDensity = 2, treeStride = 2, maxParticles = 84, maxSkids = 90,
         lodCarDistance = 68f, cloudCount = 5, birdCount = 2,
         drawAsphaltDetails = true, drawHorizonCity = true, drawHeatHaze = false
     ),
     HIGH(
         label = "HIGH", aheadSegments = 98, behindSegments = 12, shadowMode = 2,
         postFxEnabled = true, filmGrain = false, chromaticBoost = true,
-        crowdDensity = 4, treeStride = 1, maxParticles = 115, maxSkids = 140,
+        crowdDensity = 4, treeStride = 1, maxParticles = 125, maxSkids = 140,
         lodCarDistance = 95f, cloudCount = 7, birdCount = 4,
         drawAsphaltDetails = true, drawHorizonCity = true, drawHeatHaze = true
     ),
     ULTRA(
         label = "ULTRA", aheadSegments = 118, behindSegments = 14, shadowMode = 2,
         postFxEnabled = true, filmGrain = true, chromaticBoost = true,
-        crowdDensity = 5, treeStride = 1, maxParticles = 150, maxSkids = 210,
+        crowdDensity = 5, treeStride = 1, maxParticles = 160, maxSkids = 210,
         lodCarDistance = 140f, cloudCount = 10, birdCount = 6,
         drawAsphaltDetails = true, drawHorizonCity = true, drawHeatHaze = true
     );
@@ -82,7 +113,7 @@ enum class GraphicsQuality(
     }
 }
 
-enum class SurfaceType { ASPHALT, KERB, GRASS, GRAVEL }
+enum class SurfaceType { ASPHALT, KERB, GRASS, GRAVEL, PIT_LANE }
 
 @Immutable
 data class AtmosphereProfile(
@@ -101,7 +132,7 @@ data class AtmosphereProfile(
     val sunFlareAlpha: Float,
     val isNight: Boolean,
     val floodlightsOn: Boolean,
-    val exposureOverlayArgb: Long, // subtle tint/exposure adjustment
+    val exposureOverlayArgb: Long,
     val starAlpha: Float,
     val cloudArgb: Long,
     val shadowDirX: Float,
@@ -144,7 +175,21 @@ data class PerfSnapshot(
     val drawOps: Int = 0,
     val triangles: Int = 0,
     val activeParticles: Int = 0,
+    val dynamicScale: Float = 1.0f,
+    val textureMemoryBytes: Long = 0L,
+    val envMapSize: Int = 256,
+    val autoDetectedQuality: GraphicsQuality? = null,
     val suggestedLowerQuality: GraphicsQuality? = null
+)
+
+@Immutable
+data class WeatherSnapshot(
+    val preset: WeatherPreset = WeatherPreset.DYNAMIC,
+    val condition: WeatherCondition = WeatherCondition.DRY,
+    val rainIntensity: Float = 0f,
+    val wetness: Float = 0f,
+    val forecastText: String = "CLEAR",
+    val recommendedCompound: TyreCompound = TyreCompound.SLICK
 )
 
 @Immutable
@@ -163,7 +208,10 @@ data class DriverRaceStanding(
     val finished: Boolean,
     val totalTimeSec: Float,
     val bestLapSec: Float,
-    val lapTimes: List<Float>
+    val lapTimes: List<Float>,
+    val tyreCompound: TyreCompound = TyreCompound.SLICK,
+    val inPit: Boolean = false,
+    val pitStops: Int = 0
 )
 
 @Immutable
@@ -196,6 +244,15 @@ data class HudSnapshot(
     val cameraMode: CameraMode = CameraMode.CHASE,
     val quality: GraphicsQuality = GraphicsQuality.HIGH,
     val timeOfDay: TimeOfDayPreset = TimeOfDayPreset.AUTO,
+    val weather: WeatherSnapshot = WeatherSnapshot(),
+    val assistLevel: AssistLevel = AssistLevel.EASY,
+    val autoThrottle: Boolean = false,
+    val tyreCompound: TyreCompound = TyreCompound.SLICK,
+    val tyreWear: Float = 0f,
+    val pitState: PitState = PitState.ON_TRACK,
+    val pitTimerSec: Float = 0f,
+    val pitTargetCompound: TyreCompound = TyreCompound.SLICK,
+    val boxRecommended: Boolean = false,
     val showPerfOverlay: Boolean = false,
     val perf: PerfSnapshot = PerfSnapshot(),
     val muted: Boolean = false,

@@ -365,11 +365,16 @@ class TrackGenerator(val definition: CircuitDefinition) {
             heading = sp.heading,
             curvature = sp.curvature,
             y = sp.y,
-            surface = classifySurface(lat, sp.curvature)
+            surface = classifySurface(lat, sp.curvature, sp.t)
         )
     }
 
-    fun classifySurface(lateralOffset: Float, curvature: Float): SurfaceType {
+    fun classifySurface(lateralOffset: Float, curvature: Float, t: Float = 0.5f): SurfaceType {
+        if ((t >= GameConfig.PIT_LANE_ENTRY_T || t <= GameConfig.PIT_LANE_EXIT_T) &&
+            lateralOffset in GameConfig.PIT_LANE_MIN_LAT..GameConfig.PIT_LANE_MAX_LAT
+        ) {
+            return SurfaceType.PIT_LANE
+        }
         val a = abs(lateralOffset)
         if (a <= GameConfig.ROAD_HALF_WIDTH) return SurfaceType.ASPHALT
         if (a <= GameConfig.ROAD_HALF_WIDTH + GameConfig.KERB_WIDTH) return SurfaceType.KERB

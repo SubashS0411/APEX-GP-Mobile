@@ -24,15 +24,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import android.os.SystemClock
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,9 +59,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.game.GameConfig
 import com.example.game.GraphicsQuality
 import com.example.game.HudSnapshot
+import com.example.game.PitState
 import com.example.game.RacePhase
+import com.example.game.TyreCompound
+import com.example.game.WeatherCondition
 import com.example.game.track.TrackGenerator
 import com.example.game.vehicle.Vehicle
 import com.example.ui.screens.formatTime
@@ -62,6 +74,7 @@ import com.example.ui.theme.BgCarbon
 import com.example.ui.theme.FastestPurple
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.PanelGlass
+import com.example.ui.theme.PanelGraphite
 import com.example.ui.theme.RacingRed
 import com.example.ui.theme.SignalGold
 import com.example.ui.theme.SignalGreen
@@ -82,10 +95,14 @@ fun RaceHud(
     onBrake: (Boolean) -> Unit,
     onHandbrake: (Boolean) -> Unit,
     onBoost: (Boolean) -> Unit,
+    onToggleAutoThrottle: () -> Unit,
+    onSelectPitCompound: (TyreCompound) -> Unit,
     onCycleCamera: () -> Unit,
     onResetTrack: () -> Unit,
     onToggleMute: () -> Unit,
     onPause: () -> Unit,
+    onOpenPhotoMode: () -> Unit,
+    onTogglePerfOverlay: () -> Unit,
     onAcceptLowerQuality: (GraphicsQuality) -> Unit,
     onDismissLowerQuality: () -> Unit
 ) {
@@ -93,91 +110,127 @@ fun RaceHud(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding()
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        val isWide = maxWidth >= 600.dp
+        val isWide = maxWidth >= 560.dp
+        var radarExpanded by remember { mutableStateOf(false) }
+        var headerTapCount by remember { mutableIntStateOf(0) }
+        var headerLastTapMs by remember { mutableLongStateOf(0L) }
 
-        // Top-Left: Position badge + 4-driver leaderboard tower
-        Column(
+        // Top-Left: Position badge (triple-tap toggles debug overlay) + 4-driver leaderboard tower + inline minimap
+        Row(
             modifier = Modifier.align(Alignment.TopStart),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Top
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(PanelGlass)
-                    .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "P${hud.position}",
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        color = if (hud.position == 1) SignalGold else TextPrimary,
-                        fontWeight = FontWeight.Bold
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("perf_triple_tap_header")
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelGlass)
+                        .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
+                        .clickable {
+                            val now = SystemClock.uptimeMillis()
+                            headerTapCount = if (now - headerLastTapMs <= 650L) headerTapCount + 1 else 1
+                            headerLastTapMs = now
+                            if (headerTapCount >= 3) {
+                                headerTapCount = 0
+                                onTogglePerfOverlay()
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "P${hud.position}",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            color = if (hud.position == 1) SignalGold else TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp
+                        )
                     )
-                )
-                Text(
-                    text = "/4",
-                    style = MaterialTheme.typography.labelMedium.copy(color = TextSecondary),
-                    modifier = Modifier.padding(bottom = 3.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = hud.circuitName.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 0.8.sp),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-            }
+                    Text("/4", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary), modifier = Modifier.padding(bottom = 3.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = hud.circuitName.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 0.6.sp, fontSize = 9.sp),
+                        modifier = Modifier.padding(bottom = 3.dp)
+                    )
+                }
 
-            // Compact 4-car timing tower
-            Column(
-                modifier = Modifier
-                    .width(if (isWide) 168.dp else 138.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(PanelGlass)
-                    .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                    .padding(6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                for (row in hud.leaderboard) {
-                    val isFl = row.id == hud.fastestLapHolderId && hud.fastestLapSec > 0f
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (row.isPlayer) RacingRed.copy(alpha = 0.28f) else Color.Transparent)
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${row.position}",
-                            style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold),
-                            modifier = Modifier.width(12.dp)
-                        )
-                        Box(Modifier.size(width = 3.dp, height = 11.dp).background(Color(row.colorArgb)))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = row.code,
-                            style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontWeight = if (row.isPlayer) FontWeight.Bold else FontWeight.Normal),
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (isFl) {
+                // Compact 4-car timing tower with live tyre dot & PIT badge
+                Column(
+                    modifier = Modifier
+                        .width(172.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelGlass)
+                        .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
+                        .padding(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    for (row in hud.leaderboard) {
+                        val isFl = row.id == hud.fastestLapHolderId && hud.fastestLapSec > 0f
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (row.isPlayer) RacingRed.copy(alpha = 0.28f) else Color.Transparent)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = "FL",
-                                style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold),
+                                "${row.position}",
+                                style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 9.sp),
+                                modifier = Modifier.width(12.dp)
+                            )
+                            Box(Modifier.size(width = 3.dp, height = 10.dp).background(Color(row.colorArgb)))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                row.code,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = TextPrimary,
+                                    fontWeight = if (row.isPlayer) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = 10.sp
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            // Tyre compound dot
+                            Box(
                                 modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(FastestPurple)
-                                    .padding(horizontal = 3.dp)
+                                    .padding(end = 3.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(row.tyreCompound.colorArgb))
+                            )
+                            if (row.inPit) {
+                                Text(
+                                    "PIT",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = BgCarbon, fontSize = 7.sp, fontWeight = FontWeight.Bold),
+                                    modifier = Modifier
+                                        .padding(end = 3.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(SignalGold)
+                                        .padding(horizontal = 3.dp)
+                                )
+                            } else if (isFl) {
+                                Text(
+                                    "FL",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold),
+                                    modifier = Modifier
+                                        .padding(end = 3.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(FastestPurple)
+                                        .padding(horizontal = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = if (row.position == 1) "LEAD" else "+%.1f".format(row.gapSeconds),
+                                style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp)
                             )
                         }
-                        Text(
-                            text = if (row.position == 1) "LEAD" else "+%.1f".format(row.gapSeconds),
-                            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp)
-                        )
                     }
                 }
             }
@@ -187,17 +240,30 @@ fun RaceHud(
                     track = track,
                     cars = cars,
                     snapshotKey = hud.raceTimeSec,
-                    modifier = Modifier.size(116.dp)
+                    modifier = Modifier.size(92.dp)
                 )
             }
         }
 
-        // Top-Right: Utility IconButtons (48dp touch targets) + Lap Timing Card
-        Column(
+        // Top-Right: Separate toggleable Doppler Weather Radar + Utility/Lap/Tyre Cluster
+        Row(
             modifier = Modifier.align(Alignment.TopEnd),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Top
         ) {
+            WeatherRadarWidget(
+                track = track,
+                cars = cars,
+                weather = hud.weather,
+                raceTimeSec = hud.raceTimeSec,
+                quality = hud.quality,
+                expanded = radarExpanded,
+                onToggleExpanded = { radarExpanded = !radarExpanded }
+            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
@@ -207,6 +273,9 @@ fun RaceHud(
             ) {
                 IconButton(onClick = onCycleCamera, modifier = Modifier.testTag("hud_camera_btn")) {
                     Icon(Icons.Filled.Videocam, contentDescription = "Switch camera", tint = TextPrimary, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onOpenPhotoMode, modifier = Modifier.testTag("hud_photo_btn")) {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = "Open photo mode", tint = TextPrimary, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = onResetTrack, modifier = Modifier.testTag("hud_reset_btn")) {
                     Icon(Icons.Filled.Refresh, contentDescription = "Reset car to track", tint = TextPrimary, modifier = Modifier.size(20.dp))
@@ -220,82 +289,153 @@ fun RaceHud(
                     )
                 }
                 IconButton(onClick = onPause, modifier = Modifier.testTag("hud_pause_btn")) {
-                    Icon(Icons.Filled.Pause, contentDescription = "Pause race", tint = TextPrimary, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.Pause, contentDescription = "Pause race", tint = TextPrimary, modifier = Modifier.size(20.dp))
                 }
             }
 
-            // Lap & Delta Telemetry Card
-            Column(
-                modifier = Modifier
-                    .width(if (isWide) 158.dp else 136.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(PanelGlass)
-                    .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
+                // Active Tyre Compound & Wear Badge
+                Column(
+                    modifier = Modifier
+                        .width(68.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelGlass)
+                        .border(1.dp, Color(hud.tyreCompound.colorArgb).copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text("LAP ${hud.lap}/${hud.totalLaps}", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan, fontSize = 12.sp))
-                    Text(formatTime(hud.raceTimeSec), style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary))
+                    Text(
+                        text = if (hud.tyreCompound == TyreCompound.SLICK) "SLK" else "INT",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            color = Color(hud.tyreCompound.colorArgb),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    )
+                    val health = (1f - hud.tyreWear).coerceIn(0f, 1f)
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(2.dp)).background(BgCarbon)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(health)
+                                .height(5.dp)
+                                .background(if (health > 0.45f) Color(hud.tyreCompound.colorArgb) else RacingRed)
+                        )
+                    }
+                    Text("${(health * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
                 }
-                TimingRow("CUR", formatTime(hud.currentLapSec), TextPrimary)
-                if (hud.lastLapSec > 0f) {
-                    TimingRow("LAST", formatTime(hud.lastLapSec), TextSecondary)
-                }
-                if (hud.bestLapSec > 0f) {
-                    TimingRow("BEST", formatTime(hud.bestLapSec), FastestPurple)
-                }
-                if (hud.lap > 1 && hud.bestLapSec > 0f) {
-                    val deltaStr = "%+.2fs".format(hud.lapDeltaSec)
-                    val deltaCol = if (hud.lapDeltaSec <= 0f) SignalGreen else RacingRed
-                    TimingRow("DELTA", deltaStr, deltaCol)
+
+                // Lap & Delta Telemetry Card
+                Column(
+                    modifier = Modifier
+                        .width(134.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PanelGlass)
+                        .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("L${hud.lap}/${hud.totalLaps}", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan, fontSize = 11.sp))
+                        Text(formatTime(hud.currentLapSec), style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontSize = 9.sp))
+                    }
+                    if (hud.bestLapSec > 0f) {
+                        TimingRow("BEST", formatTime(hud.bestLapSec), FastestPurple)
+                    }
+                    if (hud.lap > 1 && hud.bestLapSec > 0f) {
+                        val deltaStr = "%+.2fs".format(hud.lapDeltaSec)
+                        val deltaCol = if (hud.lapDeltaSec <= 0f) SignalGreen else RacingRed
+                        TimingRow("DELTA", deltaStr, deltaCol)
+                    }
                 }
             }
-
-            if (!isWide) {
-                TrackMinimap(
-                    track = track,
-                    cars = cars,
-                    snapshotKey = hud.raceTimeSec,
-                    modifier = Modifier.size(96.dp)
-                )
             }
         }
 
-        // Center Start Lights / Warnings / Banners / Perf Overlay / Auto-Lower Quality Prompt
+        // Top-Center: Weather & Wetness pill, Start lights, Alerts, Pit Limiter, Perf HUD
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = if (isWide) 8.dp else 124.dp),
+                .padding(top = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            // Live Weather / Forecast Pill
+            val w = hud.weather
+            val isRaining = w.rainIntensity > 0.12f || w.condition == WeatherCondition.LIGHT_RAIN || w.condition == WeatherCondition.HEAVY_RAIN
+            Row(
+                modifier = Modifier
+                    .testTag("weather_pill")
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PanelGlass)
+                    .border(
+                        0.75.dp,
+                        if (isRaining) Color(0xFF38BDF8) else HairlineBorder,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = if (isRaining) Icons.Filled.WaterDrop else Icons.Filled.WbSunny,
+                    contentDescription = "Weather condition",
+                    tint = if (isRaining) Color(0xFF38BDF8) else SignalGold,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = w.forecastText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = if (isRaining) Color(0xFFBAE6FD) else TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp
+                    )
+                )
+                if (w.wetness > 0.05f) {
+                    Text(
+                        text = "${(w.wetness * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF38BDF8), fontSize = 9.sp)
+                    )
+                }
+            }
+
             if (hud.showPerfOverlay) {
+                val memBytes = hud.perf.textureMemoryBytes
+                val memLabel = if (memBytes >= 1_048_576L) {
+                    "%.2fMB".format(memBytes / 1_048_576f)
+                } else {
+                    "${memBytes / 1024L}KB"
+                }
+                val isAuto = hud.perf.autoDetectedQuality == hud.quality
+                val tierLabel = if (isAuto) "${hud.quality.label} AUTO" else hud.quality.label
                 Row(
                     modifier = Modifier
                         .testTag("perf_overlay_chip")
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xCC0A0E14))
                         .border(0.75.dp, AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         "${hud.perf.fps} FPS",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = if (hud.perf.fps >= 50) SignalGreen else if (hud.perf.fps >= 38) SignalGold else RacingRed,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp
                         )
                     )
-                    Text("DRW ${hud.perf.drawOps}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp))
-                    Text("TRI ${hud.perf.triangles}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp))
-                    Text(hud.quality.label, style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontSize = 9.sp))
+                    Text("%.2fx".format(hud.perf.dynamicScale), style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontSize = 8.sp))
+                    Text("DRW ${hud.perf.drawOps}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
+                    Text("TRI ${hud.perf.triangles}", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
+                    Text("MEM $memLabel", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
+                    Text(tierLabel, style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontSize = 8.sp))
                 }
             }
 
@@ -306,14 +446,11 @@ fun RaceHud(
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xE6141923))
                         .border(1.dp, SignalGold, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        "LOW FPS · TRY ${lower.label}",
-                        style = MaterialTheme.typography.labelSmall.copy(color = SignalGold, fontWeight = FontWeight.Bold)
-                    )
+                    Text("LOW FPS · ${lower.label}", style = MaterialTheme.typography.labelSmall.copy(color = SignalGold, fontWeight = FontWeight.Bold))
                     Box(
                         modifier = Modifier
                             .height(48.dp)
@@ -323,9 +460,7 @@ fun RaceHud(
                             .clickable { onAcceptLowerQuality(lower) }
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
-                    ) {
-                        Text("APPLY", style = MaterialTheme.typography.labelSmall.copy(color = BgCarbon, fontWeight = FontWeight.Bold))
-                    }
+                    ) { Text("APPLY", style = MaterialTheme.typography.labelSmall.copy(color = BgCarbon, fontWeight = FontWeight.Bold)) }
                     Box(
                         modifier = Modifier
                             .height(48.dp)
@@ -335,20 +470,18 @@ fun RaceHud(
                             .clickable(onClick = onDismissLowerQuality)
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
-                    ) {
-                        Text("OK", style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary))
-                    }
+                    ) { Text("OK", style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary)) }
                 }
             }
 
             if (hud.phase == RacePhase.COUNTDOWN || hud.phase == RacePhase.GO) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xD80B0E14))
-                        .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .border(1.dp, HairlineBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     for (i in 1..5) {
@@ -356,7 +489,7 @@ fun RaceHud(
                         val go = hud.phase == RacePhase.GO
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(18.dp)
                                 .clip(CircleShape)
                                 .background(
                                     when {
@@ -372,15 +505,19 @@ fun RaceHud(
                 if (hud.phase == RacePhase.GO) {
                     Text(
                         text = "GO!",
-                        style = MaterialTheme.typography.displayLarge.copy(color = SignalGreen, fontSize = 42.sp, letterSpacing = 3.sp)
+                        style = MaterialTheme.typography.displayLarge.copy(color = SignalGreen, fontSize = 36.sp, letterSpacing = 3.sp)
                     )
                 }
             }
 
-            if (hud.wrongWay) {
-                WarningBadge("WRONG WAY", RacingRed)
-            } else if (hud.offTrack) {
-                WarningBadge("OFF TRACK", SignalGold)
+            when {
+                hud.wrongWay -> WarningBadge("WRONG WAY", RacingRed)
+                hud.pitState == PitState.IN_LANE || hud.pitState == PitState.EXITING -> WarningBadge("PIT LIMITER · 80 KM/H", SignalGold)
+                hud.boxRecommended -> WarningBadge(
+                    "BOX THIS LAP · ${hud.weather.recommendedCompound.label}",
+                    Color(hud.weather.recommendedCompound.colorArgb)
+                )
+                hud.offTrack -> WarningBadge("OFF TRACK", SignalGold)
             }
 
             hud.centerBanner?.let { banner ->
@@ -388,41 +525,51 @@ fun RaceHud(
                 val border = if (hud.centerBannerPurple) Color.White.copy(alpha = 0.7f) else AccentCyan
                 Text(
                     text = banner,
-                    style = MaterialTheme.typography.titleMedium.copy(
+                    style = MaterialTheme.typography.labelLarge.copy(
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.6.sp
+                        letterSpacing = 1.2.sp
                     ),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .background(bg)
-                        .border(1.dp, border, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                        .border(1.dp, border, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
                 )
             }
         }
 
-        // Bottom-Center: Speedometer, Gear, 15 RPM shift LEDs, Boost bar & DRS/DRIFT badges
+        // CENTER INTERACTIVE 2.5s PIT BOX MODAL
+        if (hud.pitState == PitState.BOXED) {
+            PitBoxOverlay(
+                timerSec = hud.pitTimerSec,
+                selected = hud.pitTargetCompound,
+                recommended = hud.weather.recommendedCompound,
+                onSelect = onSelectPitCompound,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        // Bottom-Center: Compact Horizontal Telemetry Cluster
         TelemetryCluster(
             hud = hud,
-            isWide = isWide,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = if (isWide) 6.dp else 138.dp)
+                .padding(bottom = 2.dp)
         )
 
         // Bottom-Left: Multi-touch Steering + Drift
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(bottom = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.Start
         ) {
             HoldControlButton(
                 label = "DRIFT",
                 accent = SignalGold,
-                width = 92.dp,
+                width = 88.dp,
                 height = 48.dp,
                 tag = "btn_drift",
                 onPressChange = onHandbrake
@@ -430,8 +577,8 @@ fun RaceHud(
             if (hud.tiltEnabled) {
                 Box(
                     modifier = Modifier
-                        .width(156.dp)
-                        .height(64.dp)
+                        .width(152.dp)
+                        .height(62.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(PanelGlass)
                         .border(1.dp, AccentCyan, RoundedCornerShape(14.dp)),
@@ -440,12 +587,12 @@ fun RaceHud(
                     Text("TILT STEER ON", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan, letterSpacing = 1.sp))
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HoldControlButton(
                         label = "◀",
                         accent = AccentCyan,
                         width = 76.dp,
-                        height = 68.dp,
+                        height = 66.dp,
                         tag = "btn_steer_left",
                         onPressChange = onSteerLeft
                     )
@@ -453,7 +600,7 @@ fun RaceHud(
                         label = "▶",
                         accent = AccentCyan,
                         width = 76.dp,
-                        height = 68.dp,
+                        height = 66.dp,
                         tag = "btn_steer_right",
                         onPressChange = onSteerRight
                     )
@@ -461,28 +608,49 @@ fun RaceHud(
             }
         }
 
-        // Bottom-Right: Multi-touch Boost, Brake & Gas
+        // Bottom-Right: Auto-Gas toggle + Boost + Brake/Gas Pedals
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(bottom = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.End
         ) {
-            HoldControlButton(
-                label = "BOOST ${(hud.boostEnergy * 100).toInt()}%",
-                accent = AccentCyan,
-                width = 112.dp,
-                height = 48.dp,
-                tag = "btn_boost",
-                onPressChange = onBoost
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("btn_auto_gas")
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (hud.autoThrottle) SignalGreen.copy(alpha = 0.28f) else PanelGlass)
+                        .border(1.dp, if (hud.autoThrottle) SignalGreen else HairlineBorder, RoundedCornerShape(12.dp))
+                        .clickable(onClick = onToggleAutoThrottle)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (hud.autoThrottle) "AUTO ON" else "AUTO",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = if (hud.autoThrottle) SignalGreen else TextSecondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+                HoldControlButton(
+                    label = "BOOST ${(hud.boostEnergy * 100).toInt()}%",
+                    accent = AccentCyan,
+                    width = 108.dp,
+                    height = 48.dp,
+                    tag = "btn_boost",
+                    onPressChange = onBoost
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HoldControlButton(
                     label = "BRK",
                     accent = RacingRed,
-                    width = 72.dp,
-                    height = 68.dp,
+                    width = 74.dp,
+                    height = 66.dp,
                     tag = "btn_brake",
                     onPressChange = onBrake
                 )
@@ -490,7 +658,7 @@ fun RaceHud(
                     label = "GAS",
                     accent = SignalGreen,
                     width = 86.dp,
-                    height = 68.dp,
+                    height = 66.dp,
                     tag = "btn_gas",
                     onPressChange = onThrottle
                 )
@@ -500,22 +668,78 @@ fun RaceHud(
 }
 
 @Composable
-private fun TelemetryCluster(hud: HudSnapshot, isWide: Boolean, modifier: Modifier = Modifier) {
+private fun PitBoxOverlay(
+    timerSec: Float,
+    selected: TyreCompound,
+    recommended: TyreCompound,
+    onSelect: (TyreCompound) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = (1f - (timerSec / GameConfig.PIT_STOP_DURATION_SEC)).coerceIn(0f, 1f)
     Column(
         modifier = modifier
-            .width(if (isWide) 256.dp else 214.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(PanelGlass)
-            .border(0.75.dp, HairlineBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .width(340.dp)
+            .testTag("pit_box_overlay")
+            .clip(RoundedCornerShape(16.dp))
+            .background(PanelGraphite.copy(alpha = 0.94f))
+            .border(1.5.dp, SignalGold, RoundedCornerShape(16.dp))
+            .padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 15 segmented RPM shift LEDs (cyan -> gold -> racing red)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Build, contentDescription = "Pit service", tint = SignalGold, modifier = Modifier.size(18.dp))
+            Text(
+                "PIT STOP · %.1fs".format(timerSec.coerceAtLeast(0f)),
+                style = MaterialTheme.typography.titleMedium.copy(color = SignalGold, fontWeight = FontWeight.Bold)
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(BgCarbon)) {
+            Box(Modifier.fillMaxWidth(progress).height(8.dp).background(SignalGold))
+        }
+        Text("TAP TYRE COMPOUND", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, letterSpacing = 1.sp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (c in TyreCompound.entries) {
+                val active = c == selected
+                val isRec = c == recommended
+                val col = Color(c.colorArgb)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .testTag("pit_select_${c.name.lowercase()}")
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) col.copy(alpha = 0.25f) else BgCarbon)
+                        .border(if (active) 2.dp else 1.dp, if (active) col else HairlineBorder, RoundedCornerShape(10.dp))
+                        .clickable { onSelect(c) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(c.label, style = MaterialTheme.typography.labelLarge.copy(color = col, fontWeight = FontWeight.Bold))
+                    Text(
+                        if (isRec) "OPTIMAL" else if (c == TyreCompound.SLICK) "DRY" else "WET",
+                        style = MaterialTheme.typography.labelSmall.copy(color = if (isRec) SignalGreen else TextSecondary, fontSize = 8.sp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryCluster(hud: HudSnapshot, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .width(244.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(PanelGlass)
+            .border(0.75.dp, HairlineBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        // 15 segmented RPM shift LEDs
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             val activeCount = (hud.rpmFraction * 15f).toInt().coerceIn(0, 15)
             for (i in 0 until 15) {
                 val ledColor = when {
@@ -526,69 +750,57 @@ private fun TelemetryCluster(hud: HudSnapshot, isWide: Boolean, modifier: Modifi
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(6.dp)
+                        .height(5.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(if (i < activeCount) ledColor else Color(0xFF1F2733))
                 )
             }
         }
 
-        // Speed + Gear + Status pills
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 StatusChip("DRS", hud.drsActive, SignalGreen)
-                StatusChip("DRIFT", hud.handbrake, SignalGold)
+                StatusChip(
+                    if (hud.pitState != PitState.ON_TRACK) "PIT" else "DRFT",
+                    hud.handbrake || hud.pitState != PitState.ON_TRACK,
+                    SignalGold
+                )
             }
 
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = "${hud.speedKmh}",
                     style = MaterialTheme.typography.headlineLarge.copy(
                         color = if (hud.boosting) AccentCyan else TextPrimary,
-                        fontSize = if (isWide) 38.sp else 32.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Bold
                     )
                 )
                 Text(
                     text = "KM/H",
-                    style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 9.sp),
-                    modifier = Modifier.padding(bottom = 6.dp)
+                    style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp),
+                    modifier = Modifier.padding(bottom = 5.dp)
                 )
             }
 
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(BgCarbon)
-                    .border(1.dp, if (hud.rpmFraction > 0.9f) RacingRed else AccentCyan, RoundedCornerShape(9.dp)),
+                    .border(1.dp, if (hud.rpmFraction > 0.9f) RacingRed else AccentCyan, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "${hud.gear}",
-                    style = MaterialTheme.typography.headlineMedium.copy(color = TextPrimary, fontWeight = FontWeight.Bold)
-                )
+                Text("${hud.gear}", style = MaterialTheme.typography.headlineMedium.copy(color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp))
             }
         }
 
-        // Boost energy bar
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(BgCarbon)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(hud.boostEnergy.coerceIn(0f, 1f))
-                    .height(6.dp)
-                    .background(if (hud.boosting) Color.White else AccentCyan)
-            )
+        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(BgCarbon)) {
+            Box(Modifier.fillMaxWidth(hud.boostEnergy.coerceIn(0f, 1f)).height(5.dp).background(if (hud.boosting) Color.White else AccentCyan))
         }
     }
 }
@@ -599,13 +811,13 @@ private fun StatusChip(text: String, active: Boolean, activeColor: Color) {
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(
             color = if (active) BgCarbon else TextSecondary,
-            fontSize = 8.sp,
+            fontSize = 7.sp,
             fontWeight = FontWeight.Bold
         ),
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
             .background(if (active) activeColor else BgCarbon)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
     )
 }
 
@@ -613,7 +825,7 @@ private fun StatusChip(text: String, active: Boolean, activeColor: Color) {
 private fun TimingRow(label: String, value: String, color: Color) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
-        Text(value, style = MaterialTheme.typography.labelSmall.copy(color = color, fontWeight = FontWeight.Bold, fontSize = 10.sp))
+        Text(value, style = MaterialTheme.typography.labelSmall.copy(color = color, fontWeight = FontWeight.Bold, fontSize = 9.sp))
     }
 }
 
@@ -621,15 +833,16 @@ private fun TimingRow(label: String, value: String, color: Color) {
 private fun WarningBadge(text: String, color: Color) {
     Text(
         text = text,
-        style = MaterialTheme.typography.titleMedium.copy(
+        style = MaterialTheme.typography.labelLarge.copy(
             color = BgCarbon,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.6.sp
+            letterSpacing = 1.2.sp,
+            fontSize = 11.sp
         ),
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(color)
-            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
     )
 }
 
@@ -649,19 +862,17 @@ private fun TrackMinimap(
         }
         floatArrayOf(minX, maxX, minZ, maxZ)
     }
-
     val minimapPath = remember { Path() }
     val triPath = remember { Path() }
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(PanelGlass)
-            .border(0.75.dp, HairlineBorder, RoundedCornerShape(12.dp))
-            .padding(7.dp)
+            .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
+            .padding(6.dp)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Reference snapshotKey so minimap updates at HUD cadence (12 Hz)
             if (snapshotKey < 0f) return@Canvas
             val minX = bounds[0]; val maxX = bounds[1]
             val minZ = bounds[2]; val maxZ = bounds[3]
@@ -674,48 +885,32 @@ private fun TrackMinimap(
             fun mapY(wz: Float) = oy + (maxZ - wz) * scale
 
             minimapPath.reset()
-            val step = 6
-            for (i in track.samples.indices step step) {
+            for (i in track.samples.indices step 6) {
                 val sp = track.samples[i]
                 val px = mapX(sp.x); val py = mapY(sp.z)
                 if (i == 0) minimapPath.moveTo(px, py) else minimapPath.lineTo(px, py)
             }
             minimapPath.close()
-            drawPath(
-                path = minimapPath,
-                color = Color(0xFF475569),
-                style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            drawPath(
-                path = minimapPath,
-                color = Color(0xFFCBD5E1),
-                style = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
+            drawPath(minimapPath, Color(0xFF475569), style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(minimapPath, Color(0xFFCBD5E1), style = Stroke(width = 1.4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
-            // Start/finish dot
             val s0 = track.samples.firstOrNull()
-            if (s0 != null) {
-                drawCircle(Color.White, radius = 3.2f, center = Offset(mapX(s0.x), mapY(s0.z)))
-            }
+            if (s0 != null) drawCircle(Color.White, radius = 3f, center = Offset(mapX(s0.x), mapY(s0.z)))
 
-            // Car dots + player heading arrow
             for (car in cars) {
-                val cx = mapX(car.x)
-                val cy = mapY(car.z)
+                val cx = mapX(car.x); val cy = mapY(car.z)
                 if (car.isPlayer) {
-                    val hx = sin(car.heading)
-                    val hy = -cos(car.heading)
-                    val px = -hy
-                    val py = hx
+                    val hx = sin(car.heading); val hy = -cos(car.heading)
+                    val px = -hy; val py = hx
                     triPath.reset()
-                    triPath.moveTo(cx + hx * 7f, cy + hy * 7f)
-                    triPath.lineTo(cx - hx * 4.5f + px * 4.2f, cy - hy * 4.5f + py * 4.2f)
-                    triPath.lineTo(cx - hx * 4.5f - px * 4.2f, cy - hy * 4.5f - py * 4.2f)
+                    triPath.moveTo(cx + hx * 6.5f, cy + hy * 6.5f)
+                    triPath.lineTo(cx - hx * 4f + px * 3.8f, cy - hy * 4f + py * 3.8f)
+                    triPath.lineTo(cx - hx * 4f - px * 3.8f, cy - hy * 4f - py * 3.8f)
                     triPath.close()
-                    drawCircle(AccentCyan.copy(alpha = 0.35f), radius = 8f, center = Offset(cx, cy))
+                    drawCircle(AccentCyan.copy(alpha = 0.35f), radius = 7f, center = Offset(cx, cy))
                     drawPath(triPath, color = Color.White)
                 } else {
-                    drawCircle(Color(car.colorArgb), radius = 3.8f, center = Offset(cx, cy))
+                    drawCircle(Color(car.colorArgb), radius = 3.5f, center = Offset(cx, cy))
                 }
             }
         }
@@ -769,7 +964,7 @@ private fun HoldControlButton(
             style = MaterialTheme.typography.titleMedium.copy(
                 color = if (pressed) Color.White else accent,
                 fontWeight = FontWeight.Bold,
-                fontSize = if (label.length > 5) 12.sp else 16.sp
+                fontSize = if (label.length > 5) 11.sp else 15.sp
             )
         )
     }

@@ -74,4 +74,23 @@ object GameConfig {
     const val AI_LOOKAHEAD_MAX = 28.0f
     const val AI_BRAKE_BUDGET = 33.0f
     const val AI_ACCEL_BUDGET = 24.0f
+
+    // Dynamic weather, tyre compounds & drive-in pit lane tuning
+    const val PIT_SPEED_LIMIT = 22.2f       // ~80 km/h
+    const val PIT_STOP_DURATION_SEC = 2.5f  // Fast 2.5 s tyre swap
+    const val PIT_LANE_ENTRY_T = 0.88f
+    const val PIT_LANE_EXIT_T = 0.10f
+    const val PIT_LANE_MIN_LAT = ROAD_HALF_WIDTH + 0.6f
+    const val PIT_LANE_MAX_LAT = ROAD_HALF_WIDTH + 5.8f
+    const val PIT_BOX_TARGET_LAT = ROAD_HALF_WIDTH + 3.4f
+    const val PIT_BOX_T_MIN = 0.965f
+    const val PIT_BOX_T_MAX = 0.992f
+    const val WET_CROSSOVER_THRESHOLD = 0.30f
+    const val SLICK_DRY_GRIP = 1.00f
+    const val SLICK_WET_GRIP = 0.58f
+    const val INTER_DRY_GRIP = 0.93f
+    const val INTER_WET_GRIP = 0.95f
+    const val SLICK_WEAR_RATE = 0.0022f
+    const val INTER_DRY_WEAR_RATE = 0.0065f
+    const val INTER_WET_WEAR_RATE = 0.0025f
 }

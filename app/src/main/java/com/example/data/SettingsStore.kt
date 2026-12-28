@@ -3,11 +3,15 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.game.AssistLevel
 import com.example.game.GraphicsQuality
 import com.example.game.TimeOfDayPreset
+import com.example.game.WeatherPreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.apexSettingsDataStore by preferencesDataStore(name = "apex_gp_settings")
@@ -15,30 +19,58 @@ private val Context.apexSettingsDataStore by preferencesDataStore(name = "apex_g
 data class AppSettings(
     val quality: GraphicsQuality = GraphicsQuality.HIGH,
     val timeOfDay: TimeOfDayPreset = TimeOfDayPreset.AUTO,
-    val showPerfOverlay: Boolean = false
+    val weatherPreset: WeatherPreset = WeatherPreset.DYNAMIC,
+    val assistLevel: AssistLevel = AssistLevel.EASY,
+    val autoThrottle: Boolean = false,
+    val showPerfOverlay: Boolean = false,
+    val customPrimaryArgb: Long = 0L,
+    val customSecondaryArgb: Long = 0L,
+    val customHelmetArgb: Long = 0L
 )
 
 /**
  * Lightweight Preferences DataStore persisting client-only graphics quality,
- * time-of-day preset, and optional FPS/draw-call overlay toggle.
+ * time-of-day preset, weather preset, assists, auto-throttle, FPS overlay toggle,
+ * and optional custom car livery colors (0L = team default).
  */
 class SettingsStore(private val context: Context) {
     private object Keys {
         val QUALITY = stringPreferencesKey("graphics_quality")
         val TIME_OF_DAY = stringPreferencesKey("time_of_day")
+        val WEATHER = stringPreferencesKey("weather_preset")
+        val ASSIST = stringPreferencesKey("assist_level")
+        val AUTO_THROTTLE = booleanPreferencesKey("auto_throttle")
         val SHOW_PERF = booleanPreferencesKey("show_perf_overlay")
+        val CUSTOM_PRIMARY = longPreferencesKey("custom_livery_primary")
+        val CUSTOM_SECONDARY = longPreferencesKey("custom_livery_secondary")
+        val CUSTOM_HELMET = longPreferencesKey("custom_livery_helmet")
     }
 
     val settingsFlow: Flow<AppSettings> = context.apexSettingsDataStore.data.map { prefs ->
-        val q = prefs[Keys.QUALITY]?.let { name ->
-            GraphicsQuality.entries.firstOrNull { it.name == name }
-        } ?: GraphicsQuality.HIGH
-        val tod = prefs[Keys.TIME_OF_DAY]?.let { name ->
-            TimeOfDayPreset.entries.firstOrNull { it.name == name }
-        } ?: TimeOfDayPreset.AUTO
+        val q = prefs[Keys.QUALITY]?.let { name -> GraphicsQuality.entries.firstOrNull { it.name == name } } ?: GraphicsQuality.HIGH
+        val tod = prefs[Keys.TIME_OF_DAY]?.let { name -> TimeOfDayPreset.entries.firstOrNull { it.name == name } } ?: TimeOfDayPreset.AUTO
+        val w = prefs[Keys.WEATHER]?.let { name -> WeatherPreset.entries.firstOrNull { it.name == name } } ?: WeatherPreset.DYNAMIC
+        val a = prefs[Keys.ASSIST]?.let { name -> AssistLevel.entries.firstOrNull { it.name == name } } ?: AssistLevel.EASY
+        val auto = prefs[Keys.AUTO_THROTTLE] ?: false
         val perf = prefs[Keys.SHOW_PERF] ?: false
-        AppSettings(quality = q, timeOfDay = tod, showPerfOverlay = perf)
+        val primary = prefs[Keys.CUSTOM_PRIMARY] ?: 0L
+        val secondary = prefs[Keys.CUSTOM_SECONDARY] ?: 0L
+        val helmet = prefs[Keys.CUSTOM_HELMET] ?: 0L
+        AppSettings(
+            quality = q,
+            timeOfDay = tod,
+            weatherPreset = w,
+            assistLevel = a,
+            autoThrottle = auto,
+            showPerfOverlay = perf,
+            customPrimaryArgb = primary,
+            customSecondaryArgb = secondary,
+            customHelmetArgb = helmet
+        )
     }
+
+    suspend fun hasSavedQuality(): Boolean =
+        context.apexSettingsDataStore.data.first().contains(Keys.QUALITY)
 
     suspend fun setQuality(quality: GraphicsQuality) {
         context.apexSettingsDataStore.edit { it[Keys.QUALITY] = quality.name }
@@ -48,7 +80,27 @@ class SettingsStore(private val context: Context) {
         context.apexSettingsDataStore.edit { it[Keys.TIME_OF_DAY] = preset.name }
     }
 
+    suspend fun setWeatherPreset(preset: WeatherPreset) {
+        context.apexSettingsDataStore.edit { it[Keys.WEATHER] = preset.name }
+    }
+
+    suspend fun setAssistLevel(level: AssistLevel) {
+        context.apexSettingsDataStore.edit { it[Keys.ASSIST] = level.name }
+    }
+
+    suspend fun setAutoThrottle(enabled: Boolean) {
+        context.apexSettingsDataStore.edit { it[Keys.AUTO_THROTTLE] = enabled }
+    }
+
     suspend fun setShowPerfOverlay(show: Boolean) {
         context.apexSettingsDataStore.edit { it[Keys.SHOW_PERF] = show }
+    }
+
+    suspend fun setCustomLivery(primaryArgb: Long, secondaryArgb: Long, helmetArgb: Long) {
+        context.apexSettingsDataStore.edit {
+            it[Keys.CUSTOM_PRIMARY] = primaryArgb
+            it[Keys.CUSTOM_SECONDARY] = secondaryArgb
+            it[Keys.CUSTOM_HELMET] = helmetArgb
+        }
     }
 }
