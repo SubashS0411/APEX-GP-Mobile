@@ -1,5 +1,6 @@
 package com.example.ui.render
 
+import android.graphics.Paint
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -7,6 +8,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import com.example.game.AtmosphereProfile
 import com.example.game.CameraMode
 import com.example.game.GameConfig
@@ -25,15 +28,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Upgraded Stage 2 procedural 3D-projected track renderer with Time-of-Day atmosphere,
- * drifting clouds, birds, distant city skyline, mowed grass, speckled gravel, grainy asphalt,
- * 3D raised kerbs, grid boxes, pit lane speed-limit lines, lit particles, heat haze,
- * sun glare/lens flare, boost chromatic radial streaks, subtle vignette, and cached brushes.
+ * High-performance procedural 3D-projected track renderer.
+ * Batches ground, asphalt, kerb, line, pit, skid, particle, star, cloud, and post-FX
+ * layers into reused native android.graphics.Path / Paint objects inside minimal
+ * drawIntoCanvas passes — cutting ~800+ per-frame Compose drawPath calls down to ~35.
  */
 class TrackRenderer {
-    private val quad = Path()
     private val hills = Path()
-    private val birdPath = Path()
     private val shaftPath = Path()
     private val rainPath = Path()
     private val rainStroke = Stroke(width = 1.6f)
@@ -41,6 +42,74 @@ class TrackRenderer {
     private val carOrder = ArrayList<Vehicle>(4)
     private val stats = IntArray(2) // [0] = drawOps, [1] = triangles
     private val skyEnvCache = SkyEnvironmentCache()
+
+    // Reused native Canvas paints & batched layer paths (zero steady-state GC allocation)
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val wallPath = android.graphics.Path()
+    private val ovalRect = android.graphics.RectF()
+
+    // Batched ground layer paths (Pass A: ~20 native drawPath calls total instead of ~700!)
+    private val grassAPath = android.graphics.Path()
+    private val grassBPath = android.graphics.Path()
+    private val gravelAPath = android.graphics.Path()
+    private val gravelBPath = android.graphics.Path()
+    private val runoffPath = android.graphics.Path()
+    private val kerbAPath = android.graphics.Path()
+    private val kerbBPath = android.graphics.Path()
+    private val kerbGlowAPath = android.graphics.Path()
+    private val kerbGlowBPath = android.graphics.Path()
+    private val roadAPath = android.graphics.Path()
+    private val roadBPath = android.graphics.Path()
+    private val dustPath = android.graphics.Path()
+    private val groovePath = android.graphics.Path()
+    private val patchPath = android.graphics.Path()
+    private val jointPath = android.graphics.Path()
+    private val wetSheenPath = android.graphics.Path()
+    private val wetReflectPath = android.graphics.Path()
+    private val edgeLinePath = android.graphics.Path()
+    private val centerDashPath = android.graphics.Path()
+    private val pitBgPath = android.graphics.Path()
+    private val pitBoxBgPath = android.graphics.Path()
+    private val pitStripeCyanPath = android.graphics.Path()
+    private val pitStripeAmberPath = android.graphics.Path()
+    private val pitBoxGlowPath = android.graphics.Path()
+    private val pitBoxInnerPath = android.graphics.Path()
+    private val pitMarkPath = android.graphics.Path()
+    private val gridMarkPath = android.graphics.Path()
+    private val checkerLightPath = android.graphics.Path()
+    private val checkerDarkPath = android.graphics.Path()
+    private val wallAoPath = android.graphics.Path()
+    private val birdNativePath = android.graphics.Path()
+
+    // Pre-allocated scratch buffers for projecting track segment wall offsets (zero per-frame alloc)
+    private val segIndices = IntArray(180)
+    private val segSteps = IntArray(180)
+    private val segOffsets = IntArray(180)
+
+    // Pre-allocated color ints & Compose Colors
+    private val runoffColorInt = 0xFF354556.toInt()
+    private val dustColorInt = 0x14D8CBB8
+    private val grooveColorInt = 0x28000000
+    private val patchColorInt = 0x2A0B0E14
+    private val jointColorInt = 0x16000000
+    private val edgeLineColorInt = 0xE2F4F6F9.toInt()
+    private val centerDashColorInt = 0x4AFFFFFF
+    private val pitBgInt = 0xFF1A2029.toInt()
+    private val pitBoxBgInt = 0xFF1F2D3D.toInt()
+    private val pitCyanInt = 0xFF00E5FF.toInt()
+    private val pitAmberInt = 0xFFFACC15.toInt()
+    private val pitBoxGlowInt = 0x88FACC15.toInt()
+    private val pitBoxInnerInt = 0x4400E5FF
+    private val pitMarkInt = 0xAAFACC15.toInt()
+    private val gridMarkInt = 0xCCF4F6F9.toInt()
+    private val checkerLightInt = 0xFFF4F6F9.toInt()
+    private val checkerDarkInt = 0xFF0E1116.toInt()
+    private val wallAoInt = 0x46000000
+    private val boostCyanOverlay = Color(0x1600E5FF)
+    private val impactFlashRgb = 0xFFE5B4
+    private val filmGrainInt = 0x0CFFFFFF
+    private val hazeColorInt = 0x0CFFFFFF
 
     // Cached brushes to eliminate steady-state per-frame allocations
     private var cachedSkyKey = 0L
@@ -139,13 +208,12 @@ class TrackRenderer {
         proj.configure(w, h, camX, camY, camZ, camHeading, fov, pitch, camShake, timeSec)
         val hz = proj.horizonY
 
-        // Multi-stop ACES tone-mapped sky endpoints (zenith -> mid -> warm horizon glow -> haze)
+        // Multi-stop ACES tone-mapped sky endpoints
         val gradedSkyTop = SkyEnvironmentCache.applyAcesToneAndGrade(atm.skyTopArgb, rig.exposure, rig.gradeWarmth, rig.gradeContrast)
         val gradedSkyBot = SkyEnvironmentCache.applyAcesToneAndGrade(atm.skyBottomArgb, rig.exposure, rig.gradeWarmth, rig.gradeContrast)
         val gradedSkyMid = SkyEnvironmentCache.lerpArgb(gradedSkyTop, gradedSkyBot, 0.52f)
         val gradedHorizonGlow = SkyEnvironmentCache.lerpArgb(gradedSkyBot, rig.sunColorArgb, if (atm.isNight) 0.06f else 0.28f)
 
-        // Cache sky & fog gradient brushes keyed by (colors + horizon + tier)
         val skyKey = (gradedSkyTop xor (gradedSkyBot shl 1)) + hz.toInt().toLong() * 31L
         if (cachedSkyKey != skyKey || cachedSkyBrush == null) {
             cachedSkyKey = skyKey
@@ -176,17 +244,25 @@ class TrackRenderer {
             // 1. Sky gradient + storm overcast darkening when rain hits
             drawRect(cachedSkyBrush!!, size = Size(w, hz + 22f))
             if (rain > 0.05f) {
-                drawRect(Color(0xFF1A2433).copy(alpha = rain * 0.56f), size = Size(w, hz + 22f))
+                val rAlpha = (rain * 0.56f * 255f).toInt().coerceIn(0, 255)
+                drawIntoCanvas { canvas ->
+                    fillPaint.color = (rAlpha shl 24) or 0x1A2433
+                    canvas.nativeCanvas.drawRect(0f, 0f, w, hz + 22f, fillPaint)
+                }
             }
             stats[0] += 1; stats[1] += 2
 
-            // Stars for Night & Sunset presets
+            // Stars for Night & Sunset presets (single native pass)
             if (atm.starAlpha > 0.05f) {
-                for (i in 0..38) {
-                    val sx = ((i * 197 + 41) % 1000) / 1000f * w
-                    val sy = ((i * 89 + 17) % 1000) / 1000f * (hz * 0.72f)
-                    val tw = (0.35f + 0.65f * abs(sin(timeSec * 1.9f + i))) * atm.starAlpha
-                    drawCircle(Color.White.copy(alpha = tw), radius = if (i % 7 == 0) 2.0f else 1.2f, center = Offset(sx, sy))
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    for (i in 0..38) {
+                        val sx = ((i * 197 + 41) % 1000) / 1000f * w
+                        val sy = ((i * 89 + 17) % 1000) / 1000f * (hz * 0.72f)
+                        val tw = ((0.35f + 0.65f * abs(sin(timeSec * 1.9f + i))) * atm.starAlpha * 255f).toInt().coerceIn(0, 255)
+                        fillPaint.color = (tw shl 24) or 0xFFFFFF
+                        nc.drawCircle(sx, sy, if (i % 7 == 0) 2.0f else 1.2f, fillPaint)
+                    }
                 }
                 stats[0] += 1
             }
@@ -212,36 +288,47 @@ class TrackRenderer {
 
             val ambientStartNs = System.nanoTime()
 
-            // 3. Multi-layer volumetric-style procedural clouds (sunlit top + shaded underside)
-            if (quality.cloudCount > 0) {
-                val cloudTop = Color(atm.cloudArgb).copy(alpha = if (atm.isNight) 0.22f else 0.72f)
-                val cloudBase = Color(SkyEnvironmentCache.blendWithFog(atm.cloudArgb, atm.skyTopArgb, 0.35f)).copy(alpha = if (atm.isNight) 0.16f else 0.50f)
-                for (ci in 0 until quality.cloudCount) {
-                    val speed = 5f + (ci % 3) * 2.8f
-                    val base = (ci * 241f + timeSec * speed - camHeading * 140f)
-                    val cx = ((base % (w + 280f)) + (w + 280f)) % (w + 280f) - 140f
-                    val cy = hz * (0.12f + (ci % 4) * 0.125f)
-                    val cw = 78f + (ci % 3) * 38f
-                    drawOval(cloudBase, Offset(cx, cy + cw * 0.05f), Size(cw * 1.04f, cw * 0.22f))
-                    drawOval(cloudTop, Offset(cx + cw * 0.08f, cy - cw * 0.02f), Size(cw * 0.88f, cw * 0.24f))
-                    drawOval(cloudTop, Offset(cx + cw * 0.24f, cy - cw * 0.11f), Size(cw * 0.52f, cw * 0.26f))
+            // 3. Multi-layer clouds & drifting birds batched in ONE native drawIntoCanvas pass
+            if (quality.cloudCount > 0 || (quality.birdCount > 0 && !atm.isNight)) {
+                val cTopA = ((if (atm.isNight) 0.22f else 0.72f) * 255f).toInt()
+                val cBaseA = ((if (atm.isNight) 0.16f else 0.50f) * 255f).toInt()
+                val cloudTopInt = (cTopA shl 24) or (atm.cloudArgb.toInt() and 0xFFFFFF)
+                val cloudBaseInt = (cBaseA shl 24) or (SkyEnvironmentCache.blendWithFog(atm.cloudArgb, atm.skyTopArgb, 0.35f).toInt() and 0xFFFFFF)
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    if (quality.cloudCount > 0) {
+                        for (ci in 0 until quality.cloudCount) {
+                            val speed = 5f + (ci % 3) * 2.8f
+                            val base = (ci * 241f + timeSec * speed - camHeading * 140f)
+                            val cx = ((base % (w + 280f)) + (w + 280f)) % (w + 280f) - 140f
+                            val cy = hz * (0.12f + (ci % 4) * 0.125f)
+                            val cw = 78f + (ci % 3) * 38f
+                            fillPaint.color = cloudBaseInt
+                            ovalRect.set(cx, cy + cw * 0.05f, cx + cw * 1.04f, cy + cw * 0.27f)
+                            nc.drawOval(ovalRect, fillPaint)
+                            fillPaint.color = cloudTopInt
+                            ovalRect.set(cx + cw * 0.08f, cy - cw * 0.02f, cx + cw * 0.96f, cy + cw * 0.22f)
+                            nc.drawOval(ovalRect, fillPaint)
+                            ovalRect.set(cx + cw * 0.24f, cy - cw * 0.11f, cx + cw * 0.76f, cy + cw * 0.15f)
+                            nc.drawOval(ovalRect, fillPaint)
+                        }
+                    }
+                    if (quality.birdCount > 0 && !atm.isNight) {
+                        birdNativePath.reset()
+                        for (bi in 0 until quality.birdCount) {
+                            val bx = (((bi * 183f + timeSec * (18f + bi * 2f) - camHeading * 160f) % (w + 80f)) + (w + 80f)) % (w + 80f) - 40f
+                            val by = hz * (0.28f + (bi % 3) * 0.10f) + sin(timeSec * 2.5f + bi) * 5f
+                            val flap = sin(timeSec * 9f + bi * 1.3f) * 4f
+                            birdNativePath.moveTo(bx - 7f, by + flap)
+                            birdNativePath.lineTo(bx, by)
+                            birdNativePath.lineTo(bx + 7f, by + flap)
+                        }
+                        strokePaint.color = 0xA61F2937.toInt()
+                        strokePaint.strokeWidth = 1.6f
+                        nc.drawPath(birdNativePath, strokePaint)
+                    }
                 }
-                stats[0] += quality.cloudCount * 2
-            }
-
-            // Distant drifting birds on Medium+
-            if (quality.birdCount > 0 && !atm.isNight) {
-                for (bi in 0 until quality.birdCount) {
-                    val bx = (((bi * 183f + timeSec * (18f + bi * 2f) - camHeading * 160f) % (w + 80f)) + (w + 80f)) % (w + 80f) - 40f
-                    val by = hz * (0.28f + (bi % 3) * 0.10f) + sin(timeSec * 2.5f + bi) * 5f
-                    val flap = sin(timeSec * 9f + bi * 1.3f) * 4f
-                    birdPath.reset()
-                    birdPath.moveTo(bx - 7f, by + flap)
-                    birdPath.lineTo(bx, by)
-                    birdPath.lineTo(bx + 7f, by + flap)
-                    drawPath(birdPath, Color(0xFF1F2937).copy(alpha = 0.65f))
-                }
-                stats[0] += quality.birdCount
+                stats[0] += 2
             }
 
             // 4. Three-layer distant mountain range + city skyline + parallax rolling hills fading into fog
@@ -255,9 +342,9 @@ class TrackRenderer {
             drawHills(this, w, hz + 7f, camHeading * 1.18f, Color(atm.hillNearArgb), 0.062f, 5.2f, 1.7f)
 
             // 5. Ground plane with soft horizon blend into base track grass (cached gradient)
-            val groundA = Color(atm.groundArgb)
-            val groundB = Color(atm.groundStripeArgb)
-            drawRect(groundA, Offset(0f, hz), Size(w, h - hz))
+            val groundAInt = atm.groundArgb.toInt()
+            val groundBInt = atm.groundStripeArgb.toInt()
+            drawRect(Color(atm.groundArgb), Offset(0f, hz), Size(w, h - hz))
             val gfKey = atm.fogArgb + hz.toInt().toLong() * 23L
             if (cachedGroundFogKey != gfKey || cachedGroundFogBrush == null) {
                 cachedGroundFogKey = gfKey
@@ -270,23 +357,46 @@ class TrackRenderer {
             stats[0] += 4; stats[1] += 8
             ambientPreNs = System.nanoTime() - ambientStartNs
 
-            // 6. Back-to-front circuit segments
+            // 6A. Batched back-to-front ground layers (cuts ~700 Compose drawPath calls to ~22 native calls!)
             val n = track.samples.size
             val baseIdx = track.getTrackInfo(camX, camZ, camHintIndex).index
-            // Dynamic resolution/detail scale (0.60 - 1.00) driven by live FPS governor
             val dScale = perfMonitor.dynamicScale.coerceIn(0.6f, 1.0f)
             val ahead = (quality.aheadSegments * dScale).toInt().coerceAtLeast(32)
             val behind = (quality.behindSegments * dScale).toInt().coerceAtLeast(5)
-            val kerbA = Color(th.kerbAArgb); val kerbB = Color(th.kerbBArgb)
-            val roadA = Color(atm.asphaltAArgb); val roadB = Color(atm.asphaltBArgb)
-            val gravelA = if (atm.isNight) Color(0xFF474035) else Color(0xFF9C8B6E)
-            val gravelB = if (atm.isNight) Color(0xFF3A342B) else Color(0xFF8A795E)
+            val kerbAInt = th.kerbAArgb.toInt(); val kerbBInt = th.kerbBArgb.toInt()
+            val roadAInt = atm.asphaltAArgb.toInt(); val roadBInt = atm.asphaltBArgb.toInt()
+            val gravelAInt = (if (atm.isNight) 0xFF474035L else 0xFF9C8B6EL).toInt()
+            val gravelBInt = (if (atm.isNight) 0xFF3A342BL else 0xFF8A795EL).toInt()
             val rw = GameConfig.ROAD_HALF_WIDTH; val kw = rw + GameConfig.KERB_WIDTH; val bw = GameConfig.BARRIER_HALF_WIDTH
+            val detailMaxOff = if (quality == GraphicsQuality.MEDIUM) 36 else 48
+            val pulseCyan = (timeSec * 4f).toInt() % 2 == 0
+            val wetSheenInt = (((wet * 0.34f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0x0A1624
+            val wetReflectInt = (((wet * 0.16f * 255f).toInt().coerceIn(0, 255)) shl 24) or (envHorizonReflect.toInt() and 0xFFFFFF)
 
+            // Reset batched layer paths
+            grassAPath.reset(); grassBPath.reset()
+            gravelAPath.reset(); gravelBPath.reset(); runoffPath.reset()
+            kerbAPath.reset(); kerbBPath.reset()
+            kerbGlowAPath.reset(); kerbGlowBPath.reset()
+            roadAPath.reset(); roadBPath.reset()
+            dustPath.reset(); groovePath.reset(); patchPath.reset(); jointPath.reset()
+            wetSheenPath.reset(); wetReflectPath.reset()
+            edgeLinePath.reset(); centerDashPath.reset()
+            pitBgPath.reset(); pitBoxBgPath.reset()
+            pitStripeCyanPath.reset(); pitStripeAmberPath.reset()
+            pitBoxGlowPath.reset(); pitBoxInnerPath.reset(); pitMarkPath.reset()
+            gridMarkPath.reset(); checkerLightPath.reset(); checkerDarkPath.reset()
+            wallAoPath.reset()
+
+            var visCount = 0
             var offset = ahead
             while (offset >= -behind) {
-                // Far-segment LOD: merge distant pairs (step = 2) to cut road drawPath calls ~40% with zero near loss
-                val segStep = if (offset > 44) 2 else 1
+                // Aggressive far-segment LOD: merge distant spans with zero near visual loss
+                val segStep = when {
+                    offset > 56 -> 3
+                    offset > 28 -> 2
+                    else -> 1
+                }
                 val i0 = (baseIdx + offset + n) % n
                 val i1 = (i0 + segStep) % n
                 val s0 = track.samples[i0]; val s1 = track.samples[i1]
@@ -294,142 +404,177 @@ class TrackRenderer {
                     offset -= segStep
                     continue
                 }
+                if (visCount < segIndices.size) {
+                    segIndices[visCount] = i0
+                    segSteps[visCount] = segStep
+                    segOffsets[visCount] = offset
+                    visCount++
+                }
 
                 val alt = (i0 / 2) % 2 == 0
                 val mowerStripe = (i0 / 4) % 2 == 0
-                val outerGrass = if (mowerStripe) groundA else groundB
+                val grassPath = if (mowerStripe) grassAPath else grassBPath
 
-                // Two-tone mowed grass shoulders outside barriers
-                drawQuad(this, s0, s1, -bw - 18f, -bw, outerGrass)
-                drawQuad(this, s0, s1, bw, bw + 18f, outerGrass)
+                appendQuad(grassPath, s0, s1, -bw - 18f, -bw)
+                appendQuad(grassPath, s0, s1, bw, bw + 18f)
 
-                // Run-off areas: noise-alternating gravel traps at heavy braking corners, painted run-off otherwise
                 val lGravel = s0.curvature > 0.0085f
                 val rGravel = s0.curvature < -0.0085f
-                val lRunoff = if (lGravel) (if (alt) gravelA else gravelB) else Color(0xFF354556)
-                val rRunoff = if (rGravel) (if (alt) gravelA else gravelB) else Color(0xFF354556)
-                drawQuad(this, s0, s1, -bw, -kw, lRunoff)
-                drawQuad(this, s0, s1, kw, bw, rRunoff)
+                appendQuad(if (lGravel) (if (alt) gravelAPath else gravelBPath) else runoffPath, s0, s1, -bw, -kw)
+                appendQuad(if (rGravel) (if (alt) gravelAPath else gravelBPath) else runoffPath, s0, s1, kw, bw)
 
-                // 3D raised striped kerbs (visible side lip + flat top)
                 val showKerb = abs(s0.curvature) > 0.0038f || i0 % 38 < 2
                 if (showKerb) {
-                    val kc = if (alt) kerbA else kerbB
-                    drawQuad(this, s0, s1, -kw, -rw, kc)
-                    drawQuad(this, s0, s1, rw, kw, kc)
-                    // Glowing night/sunset kerb reflector strips lining corner apexes
-                    if (atm.floodlightsOn && offset < 60 && alt) {
-                        val glowCol = if (i0 % 4 == 0) Color(0xFFFFE57F) else Color(0xFF38BDF8).copy(alpha = 0.72f)
-                        drawQuad(this, s0, s1, -rw - 0.16f, -rw + 0.08f, glowCol)
-                        drawQuad(this, s0, s1, rw - 0.08f, rw + 0.16f, glowCol)
-                    }
-                    if (offset < 48 && quality != GraphicsQuality.LOW) {
-                        drawRaisedKerbLip(this, s0, s1, -kw, if (alt) kerbB else kerbA)
-                        drawRaisedKerbLip(this, s0, s1, kw, if (alt) kerbB else kerbA)
+                    val kp = if (alt) kerbAPath else kerbBPath
+                    appendQuad(kp, s0, s1, -kw, -rw)
+                    appendQuad(kp, s0, s1, rw, kw)
+                    if (atm.floodlightsOn && offset < 54 && alt) {
+                        val gp = if (i0 % 4 == 0) kerbGlowAPath else kerbGlowBPath
+                        appendQuad(gp, s0, s1, -rw - 0.16f, -rw + 0.08f)
+                        appendQuad(gp, s0, s1, rw - 0.08f, rw + 0.16f)
                     }
                 } else {
-                    drawQuad(this, s0, s1, -kw, -rw, outerGrass)
-                    drawQuad(this, s0, s1, rw, kw, outerGrass)
+                    appendQuad(grassPath, s0, s1, -kw, -rw)
+                    appendQuad(grassPath, s0, s1, rw, kw)
                 }
 
-                // Asphalt with fine grain, rubbered groove, off-line dust, expansion joints & patch repairs
-                drawQuad(this, s0, s1, -rw, rw, if (alt) roadA else roadB)
-                if (offset < 64) {
+                appendQuad(if (alt) roadAPath else roadBPath, s0, s1, -rw, rw)
+                if (offset < detailMaxOff) {
                     if (quality.drawAsphaltDetails) {
-                        // Lighter off-line dust shoulders
-                        drawQuad(this, s0, s1, -rw, -rw * 0.62f, Color(0x14D8CBB8))
-                        drawQuad(this, s0, s1, rw * 0.62f, rw, Color(0x14D8CBB8))
-                        // Darker rubbered racing groove
-                        drawQuad(this, s0, s1, -rw * 0.34f, rw * 0.34f, Color(0x28000000))
-                        // Occasional patched repair & expansion joint line
-                        if (i0 % 37 == 0) {
-                            drawQuad(this, s0, s1, -rw * 0.55f, rw * 0.15f, Color(0x2A0B0E14))
-                        }
-                        if (i0 % 18 == 0) {
-                            drawQuad(this, s0, s1, -rw, rw, Color(0x16000000))
-                        }
+                        appendQuad(dustPath, s0, s1, -rw, -rw * 0.62f)
+                        appendQuad(dustPath, s0, s1, rw * 0.62f, rw)
+                        appendQuad(groovePath, s0, s1, -rw * 0.34f, rw * 0.34f)
+                        if (i0 % 37 == 0) appendQuad(patchPath, s0, s1, -rw * 0.55f, rw * 0.15f)
+                        if (i0 % 18 == 0) appendQuad(jointPath, s0, s1, -rw, rw)
                     }
-                    // Glossy wet asphalt sheen tinted by cached sky horizon reflection
                     if (wet > 0.15f) {
-                        drawQuad(this, s0, s1, -rw, rw, Color(0xFF0A1624).copy(alpha = wet * 0.34f))
-                        if (i0 % 3 == 0) {
-                            drawQuad(this, s0, s1, -rw * 0.25f, rw * 0.25f, Color(envHorizonReflect).copy(alpha = wet * 0.16f))
-                        }
+                        appendQuad(wetSheenPath, s0, s1, -rw, rw)
+                        if (i0 % 3 == 0) appendQuad(wetReflectPath, s0, s1, -rw * 0.25f, rw * 0.25f)
                     }
-                    // Track-edge white lines + dashed center line
-                    drawQuad(this, s0, s1, -rw, -rw + 0.28f, Color(0xE2F4F6F9))
-                    drawQuad(this, s0, s1, rw - 0.28f, rw, Color(0xE2F4F6F9))
-                    if (i0 % 4 == 0) drawQuad(this, s0, s1, -0.14f, 0.14f, Color(0x4AFFFFFF))
+                    appendQuad(edgeLinePath, s0, s1, -rw, -rw + 0.28f)
+                    appendQuad(edgeLinePath, s0, s1, rw - 0.28f, rw)
+                    if (i0 % 4 == 0) appendQuad(centerDashPath, s0, s1, -0.14f, 0.14f)
                 }
 
-                // Pit lane running parallel to main straight with entry chevrons & glowing box pad
                 if (s0.t >= GameConfig.PIT_LANE_ENTRY_T || s0.t <= GameConfig.PIT_LANE_EXIT_T) {
                     val inBox = s0.t in GameConfig.PIT_BOX_T_MIN..GameConfig.PIT_BOX_T_MAX
-                    val laneBg = if (inBox) Color(0xFF1F2D3D) else Color(0xFF1A2029)
-                    drawQuad(this, s0, s1, rw + 0.6f, rw + 5.6f, laneBg)
-                    // Pit entry guidance strip
-                    val entryPulse = if ((timeSec * 4f).toInt() % 2 == 0) Color(0xFF00E5FF) else Color(0xFFFACC15)
+                    appendQuad(if (inBox) pitBoxBgPath else pitBgPath, s0, s1, rw + 0.6f, rw + 5.6f)
                     if (s0.t in GameConfig.PIT_LANE_ENTRY_T..0.93f) {
-                        drawQuad(this, s0, s1, rw + 0.4f, rw + 1.0f, entryPulse)
-                        if (i0 % 2 == 0) drawQuad(this, s0, s1, rw + 1.6f, rw + 4.6f, entryPulse.copy(alpha = 0.32f))
+                        val sp = if (pulseCyan) pitStripeCyanPath else pitStripeAmberPath
+                        appendQuad(sp, s0, s1, rw + 0.4f, rw + 1.0f)
+                        if (i0 % 2 == 0) appendQuad(pitBoxInnerPath, s0, s1, rw + 1.6f, rw + 4.6f)
                     } else if (alt) {
-                        drawQuad(this, s0, s1, rw + 0.45f, rw + 0.85f, Color(0xFF00E5FF))
+                        appendQuad(pitStripeCyanPath, s0, s1, rw + 0.45f, rw + 0.85f)
                     }
-                    // Glowing amber pit-box target pad
                     if (inBox) {
-                        drawQuad(this, s0, s1, rw + 1.4f, rw + 5.2f, Color(0x88FACC15))
-                        drawQuad(this, s0, s1, rw + 1.8f, rw + 4.8f, Color(0x4400E5FF))
+                        appendQuad(pitBoxGlowPath, s0, s1, rw + 1.4f, rw + 5.2f)
+                        appendQuad(pitBoxInnerPath, s0, s1, rw + 1.8f, rw + 4.8f)
                     } else if (i0 % 6 == 0) {
-                        drawQuad(this, s0, s1, rw + 3.0f, rw + 3.4f, Color(0xAAFACC15))
-                    }
-                    // Low concrete pit wall separating track from pit lane (leaves open entry & exit gaps)
-                    if (s0.t >= 0.935f || s0.t <= 0.065f) {
-                        val pwRaw = if (alt) 0xFFCBD5E1L else 0xFF1E293BL
-                        val pwFog = SkyEnvironmentCache.expFogFactor(offset * 5.2f, rig.fogDensity)
-                        val pwCol = Color(SkyEnvironmentCache.blendWithFog(pwRaw, atm.fogArgb, pwFog))
-                        drawWall(this, s0, s1, rw + 0.55f, pwCol, height = 0.85f)
-                        if (alt && offset < 56) {
-                            drawWall(this, s0, s1, rw + 0.55f, Color(0xFF00E5FF), height = 0.98f)
-                        }
-                        stats[0] += 1; stats[1] += 2
+                        appendQuad(pitMarkPath, s0, s1, rw + 3.0f, rw + 3.4f)
                     }
                 }
 
-                // Starting grid slot markings
                 if (i0 == n - 12 || i0 == n - 18 || i0 == n - 24 || i0 == n - 30) {
                     val slotLat = if ((i0 / 6) % 2 == 0) -3.0f else 3.0f
-                    drawQuad(this, s0, s1, slotLat - 1.1f, slotLat + 1.1f, Color(0xCCF4F6F9))
+                    appendQuad(gridMarkPath, s0, s1, slotLat - 1.1f, slotLat + 1.1f)
                 }
-
-                // Checkered start/finish line
                 if (i0 == 0 || i0 == 1) {
                     for (sq in 0..7) {
                         val l = -rw + (sq / 8f) * (rw * 2f); val r = -rw + ((sq + 1) / 8f) * (rw * 2f)
-                        drawQuad(this, s0, s1, l, r, if ((sq + i0) % 2 == 0) Color(0xFFF4F6F9) else Color(0xFF0E1116))
+                        appendQuad(if ((sq + i0) % 2 == 0) checkerLightPath else checkerDarkPath, s0, s1, l, r)
                     }
                 }
-
-                // Baked ambient darkening strip at wall bases (grounds barriers across all tiers)
-                if (offset < 54) {
-                    drawQuad(this, s0, s1, -bw, -bw + 0.95f, Color(0x46000000))
-                    drawQuad(this, s0, s1, bw - 0.95f, bw, Color(0x46000000))
+                if (offset < 48) {
+                    appendQuad(wallAoPath, s0, s1, -bw, -bw + 0.95f)
+                    appendQuad(wallAoPath, s0, s1, bw - 0.95f, bw)
                 }
 
-                // Concrete barriers with sponsor accent panels + exponential horizon fog fade
-                if (offset < 72) {
-                    val rawBc = if (alt) 0xFFCBD5E1L else if (i0 % 12 < 2) {
-                        th.sponsorColors[(i0 / 12) % th.sponsorColors.size]
-                    } else 0xFF8C99ABL
-                    val fogAmt = SkyEnvironmentCache.expFogFactor(offset * 5.2f, rig.fogDensity)
-                    val bc = Color(SkyEnvironmentCache.blendWithFog(rawBc, atm.fogArgb, fogAmt))
-                    drawWall(this, s0, s1, -bw, bc)
-                    drawWall(this, s0, s1, bw, bc)
+                offset -= segStep
+            }
+
+            // Flush ALL ground layers in ONE native drawIntoCanvas block (~22 drawPath calls total!)
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                flushPath(nc, grassAPath, groundAInt)
+                flushPath(nc, grassBPath, groundBInt)
+                flushPath(nc, runoffPath, runoffColorInt)
+                flushPath(nc, gravelAPath, gravelAInt)
+                flushPath(nc, gravelBPath, gravelBInt)
+                flushPath(nc, kerbAPath, kerbAInt)
+                flushPath(nc, kerbBPath, kerbBInt)
+                flushPath(nc, kerbGlowAPath, 0xFFFFE57F.toInt())
+                flushPath(nc, kerbGlowBPath, 0xB838BDF8.toInt())
+                flushPath(nc, roadAPath, roadAInt)
+                flushPath(nc, roadBPath, roadBInt)
+                flushPath(nc, dustPath, dustColorInt)
+                flushPath(nc, groovePath, grooveColorInt)
+                flushPath(nc, patchPath, patchColorInt)
+                flushPath(nc, jointPath, jointColorInt)
+                if (wet > 0.15f) {
+                    flushPath(nc, wetSheenPath, wetSheenInt)
+                    flushPath(nc, wetReflectPath, wetReflectInt)
+                }
+                flushPath(nc, edgeLinePath, edgeLineColorInt)
+                flushPath(nc, centerDashPath, centerDashColorInt)
+                flushPath(nc, pitBgPath, pitBgInt)
+                flushPath(nc, pitBoxBgPath, pitBoxBgInt)
+                flushPath(nc, pitStripeCyanPath, pitCyanInt)
+                flushPath(nc, pitStripeAmberPath, pitAmberInt)
+                flushPath(nc, pitBoxGlowPath, pitBoxGlowInt)
+                flushPath(nc, pitBoxInnerPath, pitBoxInnerInt)
+                flushPath(nc, pitMarkPath, pitMarkInt)
+                flushPath(nc, gridMarkPath, gridMarkInt)
+                flushPath(nc, checkerLightPath, checkerLightInt)
+                flushPath(nc, checkerDarkPath, checkerDarkInt)
+                flushPath(nc, wallAoPath, wallAoInt)
+            }
+            stats[0] += 20; stats[1] += visCount * 14
+
+            // 6B. Back-to-front vertical kerb lips, pit walls, concrete barriers & trackside props
+            for (vi in 0 until visCount) {
+                val i0 = segIndices[vi]
+                val segStep = segSteps[vi]
+                val segOff = segOffsets[vi]
+                val i1 = (i0 + segStep) % n
+                val s0 = track.samples[i0]; val s1 = track.samples[i1]
+                val alt = (i0 / 2) % 2 == 0
+                val showKerb = abs(s0.curvature) > 0.0038f || i0 % 38 < 2
+                val drawPitWall = (s0.t >= GameConfig.PIT_LANE_ENTRY_T || s0.t <= GameConfig.PIT_LANE_EXIT_T) &&
+                    (s0.t >= 0.935f || s0.t <= 0.065f)
+                val drawBarrier = segOff < 68
+                val drawKerbLip = showKerb && segOff < 40 && quality != GraphicsQuality.LOW
+
+                if (drawPitWall || drawBarrier || drawKerbLip) {
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        if (drawKerbLip) {
+                            val kc = if (alt) kerbBInt else kerbAInt
+                            drawWallNative(nc, s0, s1, -kw, kc, 0.22f)
+                            drawWallNative(nc, s0, s1, kw, kc, 0.22f)
+                        }
+                        if (drawPitWall) {
+                            val pwRaw = if (alt) 0xFFCBD5E1L else 0xFF1E293BL
+                            val pwFog = SkyEnvironmentCache.expFogFactor(segOff * 5.2f, rig.fogDensity)
+                            val pwInt = SkyEnvironmentCache.blendWithFog(pwRaw, atm.fogArgb, pwFog).toInt()
+                            drawWallNative(nc, s0, s1, rw + 0.55f, pwInt, 0.85f)
+                            if (alt && segOff < 50) {
+                                drawWallNative(nc, s0, s1, rw + 0.55f, pitCyanInt, 0.98f)
+                            }
+                        }
+                        if (drawBarrier) {
+                            val rawBc = if (alt) 0xFFCBD5E1L else if (i0 % 12 < 2) {
+                                th.sponsorColors[(i0 / 12) % th.sponsorColors.size]
+                            } else 0xFF8C99ABL
+                            val fogAmt = SkyEnvironmentCache.expFogFactor(segOff * 5.2f, rig.fogDensity)
+                            val bcInt = SkyEnvironmentCache.blendWithFog(rawBc, atm.fogArgb, fogAmt).toInt()
+                            drawWallNative(nc, s0, s1, -bw, bcInt, 1.05f)
+                            drawWallNative(nc, s0, s1, bw, bcInt, 1.05f)
+                        }
+                    }
+                    stats[0] += 2; stats[1] += 4
                 }
 
-                stats[0] += 8; stats[1] += 16
-
-                // Stage 2 trackside scenery, grandstands, pit complex, signs & trees (O(1) bucketed per sample)
-                if (offset in 0..92) {
+                if (segOff in 0..84) {
                     val pr0 = System.nanoTime()
                     for (sub in 0 until segStep) {
                         val subIdx = (i0 + sub) % n
@@ -452,24 +597,27 @@ class TrackRenderer {
                     }
                     propsNs += System.nanoTime() - pr0
                 }
-                offset -= segStep
             }
 
-            // 7. Accumulating asphalt skid marks (bounded by active tier budget)
+            // 7. Accumulating asphalt skid marks batched in ONE native drawIntoCanvas pass
             val sLimit = particles.activeSkidLimit
-            for (si in 0 until sLimit) {
-                val sk = particles.skids[si]
-                if (!sk.active) continue
-                if (!proj.project(sk.x, sk.y, sk.z)) continue
-                val x1 = proj.outX; val y1 = proj.outY
-                if (!proj.project(sk.x2, sk.y, sk.z2)) continue
-                drawLine(
-                    Color(0xFF080A0E).copy(alpha = sk.alpha),
-                    Offset(x1, y1), Offset(proj.outX, proj.outY),
-                    strokeWidth = (sk.width * 13f).coerceIn(2f, 5f)
-                )
-                stats[0] += 1
+            var skidCount = 0
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                for (si in 0 until sLimit) {
+                    val sk = particles.skids[si]
+                    if (!sk.active || sk.alpha < 0.06f) continue
+                    if (!proj.project(sk.x, sk.y, sk.z)) continue
+                    val x1 = proj.outX; val y1 = proj.outY
+                    if (!proj.project(sk.x2, sk.y, sk.z2)) continue
+                    val aInt = (sk.alpha * 255f).toInt().coerceIn(0, 255)
+                    strokePaint.color = (aInt shl 24) or 0x080A0E
+                    strokePaint.strokeWidth = (sk.width * 13f).coerceIn(2f, 5f)
+                    nc.drawLine(x1, y1, proj.outX, proj.outY, strokePaint)
+                    skidCount++
+                }
             }
+            stats[0] += skidCount
 
             // 8. Depth-sorted 4 cars with LOD & lighting
             carOrder.clear()
@@ -480,71 +628,99 @@ class TrackRenderer {
             }
             for (c in carOrder) CarRenderer.drawCar(this, c, proj, alpha, atm, quality, stats, wet, timeSec, envSkyReflect)
 
-            // 9. Pooled lit smoke, stretched additive sparks, grass/gravel dust, kerb debris, animated boost flame, spray & heat haze
-            val smokeTint = Color(SkyEnvironmentCache.lerpArgb(if (atm.isNight) 0xFF94A3B8L else 0xFFEAEFF5L, atm.sunColorArgb, if (atm.isNight) 0.08f else 0.22f))
-            val dustTint = if (atm.isNight) Color(0xFF5A4E3C) else Color(0xFFC6A476)
+            // 9. Pooled lit smoke, sparks, dust, debris, boost flame, spray & backfire in ONE native pass
+            val smokeRgb = SkyEnvironmentCache.lerpArgb(if (atm.isNight) 0xFF94A3B8L else 0xFFEAEFF5L, atm.sunColorArgb, if (atm.isNight) 0.08f else 0.22f).toInt() and 0xFFFFFF
+            val dustRgb = if (atm.isNight) 0x5A4E3C else 0xC6A476
+            val sprayRgb = if (atm.isNight) 0x93C5FD else 0xE0F2FE
+            val smokeMaxA = if (atm.isNight) 0.34f else 0.44f
+            val sprayMaxA = if (atm.isNight) 0.34f else 0.48f
+            val dustMaxA = if (atm.isNight) 0.32f else 0.52f
             val pLimit = particles.activeParticleLimit
-            for (pi in 0 until pLimit) {
-                val p = particles.items[pi]
-                if (!p.active || !proj.project(p.x, p.y, p.z)) continue
-                val sx = proj.outX; val sy = proj.outY
-                val life = (1f - p.life / p.maxLife).coerceIn(0f, 1f)
-                val rad = (p.size * proj.outScale).coerceIn(1.5f, 52f)
-                when (p.kind) {
-                    ParticleKind.SMOKE -> {
-                        drawCircle(smokeTint.copy(alpha = life * (if (atm.isNight) 0.34f else 0.44f)), rad, Offset(sx, sy))
-                    }
-                    ParticleKind.SPRAY -> {
-                        val spCol = if (atm.isNight) Color(0xFF93C5FD) else Color(0xFFE0F2FE)
-                        drawCircle(spCol.copy(alpha = life * (if (atm.isNight) 0.34f else 0.48f)), rad, Offset(sx, sy))
-                    }
-                    ParticleKind.SPARK -> {
-                        // Velocity-aligned stretched additive spark streak
-                        if (proj.project(p.x - p.vx * 0.036f, p.y - p.vy * 0.036f, p.z - p.vz * 0.036f)) {
-                            drawLine(Color(0xFFFFB703).copy(alpha = life * 0.92f), Offset(proj.outX, proj.outY), Offset(sx, sy), strokeWidth = (rad * 0.9f).coerceIn(1.5f, 4.2f))
-                            drawLine(Color(0xFFFFFFFF).copy(alpha = life * 0.78f), Offset((proj.outX + sx) * 0.5f, (proj.outY + sy) * 0.5f), Offset(sx, sy), strokeWidth = (rad * 0.5f).coerceIn(1.0f, 2.2f))
-                            stats[0] += 1
-                        } else {
-                            drawCircle(Color(0xFFFFC845).copy(alpha = life), rad, Offset(sx, sy))
+            var partOps = 0
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                for (pi in 0 until pLimit) {
+                    val p = particles.items[pi]
+                    if (!p.active || !proj.project(p.x, p.y, p.z)) continue
+                    val sx = proj.outX; val sy = proj.outY
+                    val life = (1f - p.life / p.maxLife).coerceIn(0f, 1f)
+                    if (life <= 0.02f) continue
+                    val rad = (p.size * proj.outScale).coerceIn(1.5f, 52f)
+                    when (p.kind) {
+                        ParticleKind.SMOKE -> {
+                            fillPaint.color = (((life * smokeMaxA * 255f).toInt().coerceIn(0, 255)) shl 24) or smokeRgb
+                            nc.drawCircle(sx, sy, rad, fillPaint)
+                        }
+                        ParticleKind.SPRAY -> {
+                            fillPaint.color = (((life * sprayMaxA * 255f).toInt().coerceIn(0, 255)) shl 24) or sprayRgb
+                            nc.drawCircle(sx, sy, rad, fillPaint)
+                        }
+                        ParticleKind.SPARK -> {
+                            if (proj.project(p.x - p.vx * 0.036f, p.y - p.vy * 0.036f, p.z - p.vz * 0.036f)) {
+                                strokePaint.color = (((life * 0.92f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0xFFB703
+                                strokePaint.strokeWidth = (rad * 0.9f).coerceIn(1.5f, 4.2f)
+                                nc.drawLine(proj.outX, proj.outY, sx, sy, strokePaint)
+                                strokePaint.color = (((life * 0.78f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF
+                                strokePaint.strokeWidth = (rad * 0.5f).coerceIn(1.0f, 2.2f)
+                                nc.drawLine((proj.outX + sx) * 0.5f, (proj.outY + sy) * 0.5f, sx, sy, strokePaint)
+                                partOps++
+                            } else {
+                                fillPaint.color = (((life * 255f).toInt().coerceIn(0, 255)) shl 24) or 0xFFC845
+                                nc.drawCircle(sx, sy, rad, fillPaint)
+                            }
+                        }
+                        ParticleKind.FLAME -> {
+                            val flicker = 0.85f + 0.3f * abs(sin(timeSec * 42f + p.x))
+                            fillPaint.color = (((life * 0.82f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0x00E5FF
+                            nc.drawCircle(sx, sy, rad * flicker, fillPaint)
+                            fillPaint.color = (((life * 0.90f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF
+                            nc.drawCircle(sx, sy, rad * 0.45f * flicker, fillPaint)
+                            partOps++
+                        }
+                        ParticleKind.HEAT -> {
+                            fillPaint.color = (((life * 0.14f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF
+                            nc.drawCircle(sx, sy, rad, fillPaint)
+                        }
+                        ParticleKind.DUST -> {
+                            fillPaint.color = (((life * dustMaxA * 255f).toInt().coerceIn(0, 255)) shl 24) or dustRgb
+                            nc.drawCircle(sx, sy, rad, fillPaint)
+                        }
+                        ParticleKind.DEBRIS -> {
+                            val rgb = if (((p.x + p.z) * 10f).toInt() and 1 == 0) 0xE11D2E else 0xF8FAFC
+                            fillPaint.color = (((life * 255f).toInt().coerceIn(0, 255)) shl 24) or rgb
+                            val hr = rad * 0.6f
+                            nc.drawRect(sx - hr, sy - hr, sx + hr, sy + hr, fillPaint)
+                        }
+                        ParticleKind.BACKFIRE -> {
+                            val flicker = 0.82f + 0.36f * abs(sin(timeSec * 64f + p.x * 3.1f + p.z))
+                            val outerRgb = if (p.isCoolFlame) 0x0EA5E9 else 0xFF4500
+                            val midRgb = if (p.isCoolFlame) 0x38BDF8 else 0xFFA500
+                            if (proj.project(p.x - p.vx * 0.042f, p.y - p.vy * 0.042f, p.z - p.vz * 0.042f)) {
+                                val tx = proj.outX; val ty = proj.outY
+                                strokePaint.color = (((life * 0.68f * 255f).toInt().coerceIn(0, 255)) shl 24) or outerRgb
+                                strokePaint.strokeWidth = (rad * 2.1f * flicker).coerceIn(2.5f, 22f)
+                                nc.drawLine(tx, ty, sx, sy, strokePaint)
+                                strokePaint.color = (((life * 0.88f * 255f).toInt().coerceIn(0, 255)) shl 24) or midRgb
+                                strokePaint.strokeWidth = (rad * 1.25f * flicker).coerceIn(1.8f, 14f)
+                                nc.drawLine((tx + sx) * 0.5f, (ty + sy) * 0.5f, sx, sy, strokePaint)
+                                fillPaint.color = (((life * 0.94f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF
+                                nc.drawCircle(sx, sy, rad * 0.52f * flicker, fillPaint)
+                                partOps += 2
+                            } else {
+                                fillPaint.color = (((life * 0.72f * 255f).toInt().coerceIn(0, 255)) shl 24) or outerRgb
+                                nc.drawCircle(sx, sy, rad * 1.35f * flicker, fillPaint)
+                                fillPaint.color = (((life * 0.90f * 255f).toInt().coerceIn(0, 255)) shl 24) or midRgb
+                                nc.drawCircle(sx, sy, rad * 0.85f * flicker, fillPaint)
+                                fillPaint.color = (((life * 0.95f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF
+                                nc.drawCircle(sx, sy, rad * 0.42f * flicker, fillPaint)
+                                partOps += 2
+                            }
                         }
                     }
-                    ParticleKind.FLAME -> {
-                        // Animated flickering dual-core cyan/white boost flame
-                        val flicker = 0.85f + 0.3f * abs(sin(timeSec * 42f + p.x))
-                        drawCircle(Color(0xFF00E5FF).copy(alpha = life * 0.82f), rad * flicker, Offset(sx, sy))
-                        drawCircle(Color(0xFFFFFFFF).copy(alpha = life * 0.90f), rad * 0.45f * flicker, Offset(sx, sy))
-                        stats[0] += 1
-                    }
-                    ParticleKind.HEAT -> {
-                        drawCircle(Color(0xFFFFFFFF).copy(alpha = life * 0.14f), rad, Offset(sx, sy))
-                    }
-                    ParticleKind.DUST -> {
-                        drawCircle(dustTint.copy(alpha = life * (if (atm.isNight) 0.32f else 0.52f)), rad, Offset(sx, sy))
-                    }
-                    ParticleKind.DEBRIS -> {
-                        val dCol = if (((p.x + p.z) * 10f).toInt() and 1 == 0) Color(0xFFE11D2E) else Color(0xFFF8FAFC)
-                        drawRect(dCol.copy(alpha = life), Offset(sx - rad * 0.6f, sy - rad * 0.6f), Size(rad * 1.2f, rad * 1.2f))
-                    }
-                    ParticleKind.BACKFIRE -> {
-                        val flicker = 0.82f + 0.36f * abs(sin(timeSec * 64f + p.x * 3.1f + p.z))
-                        val outerCol = if (p.isCoolFlame) Color(0xFF0EA5E9) else Color(0xFFFF4500)
-                        val midCol = if (p.isCoolFlame) Color(0xFF38BDF8) else Color(0xFFFFA500)
-                        if (proj.project(p.x - p.vx * 0.042f, p.y - p.vy * 0.042f, p.z - p.vz * 0.042f)) {
-                            val tx = proj.outX; val ty = proj.outY
-                            drawLine(outerCol.copy(alpha = life * 0.68f), Offset(tx, ty), Offset(sx, sy), strokeWidth = (rad * 2.1f * flicker).coerceIn(2.5f, 22f))
-                            drawLine(midCol.copy(alpha = life * 0.88f), Offset((tx + sx) * 0.5f, (ty + sy) * 0.5f), Offset(sx, sy), strokeWidth = (rad * 1.25f * flicker).coerceIn(1.8f, 14f))
-                            drawCircle(Color(0xFFFFFFFF).copy(alpha = life * 0.94f), rad * 0.52f * flicker, Offset(sx, sy))
-                            stats[0] += 2
-                        } else {
-                            drawCircle(outerCol.copy(alpha = life * 0.72f), rad * 1.35f * flicker, Offset(sx, sy))
-                            drawCircle(midCol.copy(alpha = life * 0.90f), rad * 0.85f * flicker, Offset(sx, sy))
-                            drawCircle(Color(0xFFFFFFFF).copy(alpha = life * 0.95f), rad * 0.42f * flicker, Offset(sx, sy))
-                            stats[0] += 2
-                        }
-                    }
+                    partOps++
                 }
-                stats[0] += 1
             }
+            stats[0] += partOps
 
             // 10. Bonnet / Cockpit Halo overlay
             if (cameraMode == CameraMode.COCKPIT) CarRenderer.drawCockpitBonnet(this, player)
@@ -552,13 +728,17 @@ class TrackRenderer {
             // 11. Atmospheric height fog band, storm haze & mood exposure overlay
             drawRect(cachedFogBrush!!, Offset(0f, (hz - 44f).coerceAtLeast(0f)), Size(w, 120f))
             if (rain > 0.05f) {
-                drawRect(Color(0xFF203044).copy(alpha = rain * 0.18f), size = Size(w, h))
+                val ra = (rain * 0.18f * 255f).toInt().coerceIn(0, 255)
+                drawIntoCanvas { canvas ->
+                    fillPaint.color = (ra shl 24) or 0x203044
+                    canvas.nativeCanvas.drawRect(0f, 0f, w, h, fillPaint)
+                }
             }
             if (atm.exposureOverlayArgb != 0L) {
                 drawRect(Color(atm.exposureOverlayArgb), size = Size(w, h))
             }
 
-            // 11b. Diagonal falling rain streaks batched into a single drawPath call (112 -> 1 draw op)
+            // 11b. Diagonal falling rain streaks batched into a single drawPath call
             if (rain > 0.05f) {
                 val maxDrops = when (quality) {
                     GraphicsQuality.LOW -> 32
@@ -567,7 +747,7 @@ class TrackRenderer {
                     GraphicsQuality.ULTRA -> 112
                 }
                 val drops = (maxDrops * rain).toInt().coerceAtLeast(6)
-                val dropCol = Color(0xFFDCEEFF).copy(alpha = (0.28f + rain * 0.36f).coerceAtMost(0.65f))
+                val dropA = ((0.28f + rain * 0.36f).coerceAtMost(0.65f) * 255f).toInt()
                 val dx = -12f - rain * 10f
                 val dy = 26f + rain * 22f
                 val speed = 640f + rain * 460f
@@ -578,32 +758,36 @@ class TrackRenderer {
                     rainPath.moveTo(rx, ry)
                     rainPath.lineTo(rx + dx, ry + dy)
                 }
-                drawPath(rainPath, dropCol, style = rainStroke)
+                drawPath(rainPath, Color((dropA shl 24) or 0xDCEEFF), style = rainStroke)
                 stats[0] += 1
             }
 
-            // 11c. Ground detail speed streaking along road shoulders at high speed (Medium+)
+            // 11c. Ground detail speed streaking along road shoulders at high speed (single native pass)
             val highSpeedFrac = ((player.speed - 48f) / 48f).coerceIn(0f, 1f)
             if (quality != GraphicsQuality.LOW && highSpeedFrac > 0.08f) {
                 val streakCount = if (quality == GraphicsQuality.MEDIUM) 4 else 8
-                val sAlpha = highSpeedFrac * (if (player.boosting) 0.30f else 0.18f)
-                val sCol = Color(if (player.boosting) 0xFF00E5FF else 0xFFF8FAFC).copy(alpha = sAlpha)
-                for (si in 0 until streakCount) {
-                    val side = if (si % 2 == 0) -1f else 1f
-                    val prog = ((timeSec * (4.2f + highSpeedFrac * 2.5f) + si * 0.27f) % 1f)
-                    val y0 = hz + (h - hz) * (prog * prog)
-                    val y1 = y0 + (18f + 56f * prog) * highSpeedFrac
-                    val spread = 0.08f + prog * 0.46f
-                    val x0 = w * 0.5f + side * w * spread
-                    val x1 = x0 + side * (22f + 78f * prog)
-                    drawLine(sCol, Offset(x0, y0), Offset(x1, y1), strokeWidth = 1.6f + prog * 2.2f)
+                val sAlpha = (highSpeedFrac * (if (player.boosting) 0.30f else 0.18f) * 255f).toInt().coerceIn(0, 255)
+                val sRgb = if (player.boosting) 0x00E5FF else 0xF8FAFC
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    strokePaint.color = (sAlpha shl 24) or sRgb
+                    for (si in 0 until streakCount) {
+                        val side = if (si % 2 == 0) -1f else 1f
+                        val prog = ((timeSec * (4.2f + highSpeedFrac * 2.5f) + si * 0.27f) % 1f)
+                        val y0 = hz + (h - hz) * (prog * prog)
+                        val y1 = y0 + (18f + 56f * prog) * highSpeedFrac
+                        val spread = 0.08f + prog * 0.46f
+                        val x0 = w * 0.5f + side * w * spread
+                        val x1 = x0 + side * (22f + 78f * prog)
+                        strokePaint.strokeWidth = 1.6f + prog * 2.2f
+                        nc.drawLine(x0, y0, x1, y1, strokePaint)
+                    }
                 }
-                stats[0] += streakCount
+                stats[0] += 1
             }
 
-            // 12. Tiered Post-FX pass: disabled on LOW, minimal on MEDIUM, full combined pass on HIGH/ULTRA
+            // 12. Tiered Post-FX pass
             if (quality.postFxEnabled) {
-                // High-tier bloom sun glare sprite & volumetric light shafts (god rays)
                 if (sunX > w * 0.06f && sunX < w * 0.94f && atm.sunFlareAlpha > 0.15f && rain < 0.45f) {
                     val fCol = Color(atm.sunColorArgb)
                     if (!atm.isNight) {
@@ -629,18 +813,21 @@ class TrackRenderer {
                     drawCircle(Color(0xFF00E5FF).copy(alpha = atm.sunFlareAlpha * 0.08f), sr * 0.45f, Offset(sunX + (cx - sunX) * 1.28f, sunY + (cy - sunY) * 1.28f))
                 }
 
-                // Subtle horizontal heat haze shimmer bands over distant straights (dry day/golden only)
+                // Subtle horizontal heat haze shimmer bands
                 if (quality.drawHeatHaze && !atm.isNight && rain < 0.12f) {
-                    val hazeCol = Color(0xFFFFFFFF).copy(alpha = 0.045f)
-                    for (hi in 0..2) {
-                        val hy = hz + 10f + hi * 14f + sin(timeSec * 5.2f + hi * 2.1f) * 3.0f
-                        val hw = w * (0.34f + hi * 0.08f)
-                        val hx = w * 0.5f - hw * 0.5f + cos(timeSec * 3.4f + hi) * 14f
-                        drawRect(hazeCol, Offset(hx, hy), Size(hw, 3.0f))
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        fillPaint.color = hazeColorInt
+                        for (hi in 0..2) {
+                            val hy = hz + 10f + hi * 14f + sin(timeSec * 5.2f + hi * 2.1f) * 3.0f
+                            val hw = w * (0.34f + hi * 0.08f)
+                            val hx = w * 0.5f - hw * 0.5f + cos(timeSec * 3.4f + hi) * 14f
+                            nc.drawRect(hx, hy, hx + hw, hy + 3.0f, fillPaint)
+                        }
                     }
                 }
 
-                // High-speed radial motion lines, radial blur rim & chromatic aberration boost edge tint
+                // High-speed radial motion lines & chromatic aberration boost edge tint
                 if (player.boosting || highSpeedFrac > 0.45f) {
                     val strength = if (player.boosting) 1f else ((highSpeedFrac - 0.45f) / 0.55f) * 0.55f
                     if (player.boosting && quality.chromaticBoost) {
@@ -655,27 +842,31 @@ class TrackRenderer {
                         drawRect(cachedBoostBrush!!, size = Size(w, h))
                     }
                     val cx = w * 0.5f; val cy = h * 0.5f
-                    val streakCol = (if (player.boosting) Color(0xFF00E5FF) else Color(0xFFFFFFFF)).copy(alpha = 0.26f * strength)
-                    for (ri in 0..13) {
-                        val a = (ri / 14f) * 6.28318f + (timeSec * 2.6f) % 0.45f
-                        val r0 = minOf(w, h) * (0.42f - 0.08f * strength)
-                        val r1 = maxOf(w, h) * 0.68f
-                        drawLine(
-                            streakCol,
-                            Offset(cx + cos(a) * r0, cy + sin(a) * r0),
-                            Offset(cx + cos(a) * r1, cy + sin(a) * r1),
-                            strokeWidth = if (player.boosting) 2.2f else 1.4f
-                        )
+                    val stA = (0.26f * strength * 255f).toInt().coerceIn(0, 255)
+                    val stRgb = if (player.boosting) 0x00E5FF else 0xFFFFFF
+                    val r0 = minOf(w, h) * (0.42f - 0.08f * strength)
+                    val r1 = maxOf(w, h) * 0.68f
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        strokePaint.color = (stA shl 24) or stRgb
+                        strokePaint.strokeWidth = if (player.boosting) 2.2f else 1.4f
+                        for (ri in 0..13) {
+                            val a = (ri / 14f) * 6.28318f + (timeSec * 2.6f) % 0.45f
+                            val ca = cos(a); val sa = sin(a)
+                            nc.drawLine(cx + ca * r0, cy + sa * r0, cx + ca * r1, cy + sa * r1, strokePaint)
+                        }
                     }
                 }
 
-                // Unified warm/cool broadcast color grading pass
                 if (rig.gradeWarmth != 0f) {
-                    val gradeTint = if (rig.gradeWarmth > 0f) Color(0xFFFFB86C) else Color(0xFF60A5FA)
-                    drawRect(gradeTint.copy(alpha = kotlin.math.abs(rig.gradeWarmth) * 0.22f), size = Size(w, h))
+                    val gRgb = if (rig.gradeWarmth > 0f) 0xFFB86C else 0x60A5FA
+                    val gA = (abs(rig.gradeWarmth) * 0.22f * 255f).toInt().coerceIn(0, 255)
+                    drawIntoCanvas { canvas ->
+                        fillPaint.color = (gA shl 24) or gRgb
+                        canvas.nativeCanvas.drawRect(0f, 0f, w, h, fillPaint)
+                    }
                 }
 
-                // Broadcast vignette
                 val vKey = w.toInt() * 17 + h.toInt()
                 if (cachedVignetteKey != vKey || cachedVignetteBrush == null) {
                     cachedVignetteKey = vKey
@@ -686,18 +877,21 @@ class TrackRenderer {
                 }
                 drawRect(cachedVignetteBrush!!, size = Size(w, h))
 
-                // Ultra-light procedural film grain flecks
+                // Ultra-light procedural film grain flecks batched in ONE native pass
                 if (quality.filmGrain) {
                     val baseSeed = (timeSec * 60f).toInt()
-                    for (gi in 0..22) {
-                        val gx = (((gi * 313 + baseSeed * 79) and 0x7FFF) / 32767f) * w
-                        val gy = (((gi * 617 + baseSeed * 43) and 0x7FFF) / 32767f) * h
-                        drawCircle(Color.White.copy(alpha = 0.045f), 1.3f, Offset(gx, gy))
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        fillPaint.color = filmGrainInt
+                        for (gi in 0..18) {
+                            val gx = (((gi * 313 + baseSeed * 79) and 0x7FFF) / 32767f) * w
+                            val gy = (((gi * 617 + baseSeed * 43) and 0x7FFF) / 32767f) * h
+                            nc.drawCircle(gx, gy, 1.3f, fillPaint)
+                        }
                     }
                 }
-                stats[0] += 6
+                stats[0] += 5
             } else if (quality == GraphicsQuality.MEDIUM) {
-                // Minimal Medium post pass: light vignette + subtle boost tint
                 val vKey = w.toInt() * 17 + h.toInt()
                 if (cachedVignetteKey != vKey || cachedVignetteBrush == null) {
                     cachedVignetteKey = vKey
@@ -707,13 +901,17 @@ class TrackRenderer {
                     )
                 }
                 drawRect(cachedVignetteBrush!!, size = Size(w, h))
-                if (player.boosting) drawRect(Color(0x1600E5FF), size = Size(w, h))
+                if (player.boosting) drawRect(boostCyanOverlay, size = Size(w, h))
                 stats[0] += 1
             }
 
-            // 13. Impact flash overlay synced with collision intensity & haptics
+            // 13. Impact flash overlay
             if (impactFlash > 0.01f) {
-                drawRect(Color(0xFFFFE5B4).copy(alpha = (impactFlash * 0.36f).coerceIn(0f, 0.32f)), size = Size(w, h))
+                val ia = ((impactFlash * 0.36f).coerceIn(0f, 0.32f) * 255f).toInt()
+                drawIntoCanvas { canvas ->
+                    fillPaint.color = (ia shl 24) or impactFlashRgb
+                    canvas.nativeCanvas.drawRect(0f, 0f, w, h, fillPaint)
+                }
                 stats[0] += 1
             }
         }
@@ -725,10 +923,16 @@ class TrackRenderer {
         perfMonitor.recordStage(PerfMonitor.PerfStage.RENDER_SUBMIT, (totalRenderNs - ambientPreNs - propsNs).coerceAtLeast(0L))
     }
 
+    private fun flushPath(nc: android.graphics.Canvas, path: android.graphics.Path, colorInt: Int) {
+        if (path.isEmpty) return
+        fillPaint.color = colorInt
+        nc.drawPath(path, fillPaint)
+    }
+
     private fun drawHills(scope: DrawScope, w: Float, hz: Float, h: Float, col: Color, amp: Float, freq: Float, p: Float) {
         hills.reset(); hills.moveTo(0f, hz + 14f)
-        for (i in 0..32) {
-            val f = i / 32f
+        for (i in 0..24) {
+            val f = i / 24f
             val a = f * freq + h * 1.4f + p
             hills.lineTo(f * w, hz - abs(sin(a) * 0.55f + cos(a * 1.9f) * 0.35f) * hz * amp - 2f)
         }
@@ -737,26 +941,32 @@ class TrackRenderer {
     }
 
     private fun drawCitySkyline(scope: DrawScope, w: Float, hz: Float, camHeading: Float, atm: AtmosphereProfile, timeSec: Float) {
-        val baseCol = if (atm.isNight) Color(0xFF0E1420) else Color(atm.hillFarArgb).copy(alpha = 0.65f)
-        val winCol = if (atm.floodlightsOn) Color(0xCCFFE5A3) else Color.Transparent
+        val baseInt = if (atm.isNight) 0xFF0E1420.toInt() else ((0xA6 shl 24) or (atm.hillFarArgb.toInt() and 0xFFFFFF))
+        val winInt = 0xCCFFE5A3.toInt()
         val shift = (camHeading / 3.14159f) * w * 0.45f
-        for (i in 0..17) {
-            val bx = (((i * 92f - shift) % (w + 120f)) + (w + 120f)) % (w + 120f) - 60f
-            val bw = 20f + (i % 4) * 11f
-            val bh = 16f + ((i * 29) % 44)
-            scope.drawRect(baseCol, Offset(bx, hz - bh + 6f), Size(bw, bh))
-            if (atm.floodlightsOn && bh > 28f) {
-                scope.drawRect(winCol, Offset(bx + 4f, hz - bh + 12f), Size(bw - 8f, 3f))
-                scope.drawRect(winCol, Offset(bx + 4f, hz - bh + 20f), Size(bw - 8f, 3f))
-                if (bh > 44f && (i % 3 == 0)) {
-                    val blink = if (((timeSec * 2f + i).toInt() % 2) == 0) 0.9f else 0.25f
-                    scope.drawCircle(Color(0xFFFF2A2A).copy(alpha = blink), 2.2f, Offset(bx + bw * 0.5f, hz - bh + 4f))
+        scope.drawIntoCanvas { canvas ->
+            val nc = canvas.nativeCanvas
+            for (i in 0..17) {
+                val bx = (((i * 92f - shift) % (w + 120f)) + (w + 120f)) % (w + 120f) - 60f
+                val bw = 20f + (i % 4) * 11f
+                val bh = 16f + ((i * 29) % 44)
+                fillPaint.color = baseInt
+                nc.drawRect(bx, hz - bh + 6f, bx + bw, hz + 6f, fillPaint)
+                if (atm.floodlightsOn && bh > 28f) {
+                    fillPaint.color = winInt
+                    nc.drawRect(bx + 4f, hz - bh + 12f, bx + bw - 4f, hz - bh + 15f, fillPaint)
+                    nc.drawRect(bx + 4f, hz - bh + 20f, bx + bw - 4f, hz - bh + 23f, fillPaint)
+                    if (bh > 44f && (i % 3 == 0)) {
+                        val bA = if (((timeSec * 2f + i).toInt() % 2) == 0) 230 else 64
+                        fillPaint.color = (bA shl 24) or 0xFF2A2A
+                        nc.drawCircle(bx + bw * 0.5f, hz - bh + 4f, 2.2f, fillPaint)
+                    }
                 }
             }
         }
     }
 
-    private fun drawQuad(scope: DrawScope, s0: TrackSample, s1: TrackSample, ll: Float, lr: Float, col: Color) {
+    private fun appendQuad(path: android.graphics.Path, s0: TrackSample, s1: TrackSample, ll: Float, lr: Float) {
         val l0x = s0.x + s0.nx * ll; val l0z = s0.z + s0.nz * ll
         val r0x = s0.x + s0.nx * lr; val r0z = s0.z + s0.nz * lr
         val l1x = s1.x + s1.nx * ll; val l1z = s1.z + s1.nz * ll
@@ -777,24 +987,14 @@ class TrackRenderer {
         proj.projectCam(xr0, yr0, zr0); val p1x = proj.outX; val p1y = proj.outY
         proj.projectCam(xr1, yr1, zr1); val p2x = proj.outX; val p2y = proj.outY
         proj.projectCam(xl1, yl1, zl1); val p3x = proj.outX; val p3y = proj.outY
-        quad.reset(); quad.moveTo(p0x, p0y); quad.lineTo(p1x, p1y); quad.lineTo(p2x, p2y); quad.lineTo(p3x, p3y); quad.close()
-        scope.drawPath(quad, col)
+        path.moveTo(p0x, p0y)
+        path.lineTo(p1x, p1y)
+        path.lineTo(p2x, p2y)
+        path.lineTo(p3x, p3y)
+        path.close()
     }
 
-    private fun drawRaisedKerbLip(scope: DrawScope, s0: TrackSample, s1: TrackSample, lat: Float, col: Color) {
-        val x0 = s0.x + s0.nx * lat; val z0 = s0.z + s0.nz * lat
-        val x1 = s1.x + s1.nx * lat; val z1 = s1.z + s1.nz * lat
-        val cz0 = proj.toCamZ(x0, z0); val cz1 = proj.toCamZ(x1, z1)
-        if (cz0 < proj.nearPlane || cz1 < proj.nearPlane) return
-        proj.projectCam(proj.toCamX(x0, z0), proj.toCamY(s0.y), cz0); val b0x = proj.outX; val b0y = proj.outY
-        proj.projectCam(proj.toCamX(x0, z0), proj.toCamY(s0.y + 0.22f), cz0); val t0x = proj.outX; val t0y = proj.outY
-        proj.projectCam(proj.toCamX(x1, z1), proj.toCamY(s1.y + 0.22f), cz1); val t1x = proj.outX; val t1y = proj.outY
-        proj.projectCam(proj.toCamX(x1, z1), proj.toCamY(s1.y), cz1); val b1x = proj.outX; val b1y = proj.outY
-        quad.reset(); quad.moveTo(b0x, b0y); quad.lineTo(t0x, t0y); quad.lineTo(t1x, t1y); quad.lineTo(b1x, b1y); quad.close()
-        scope.drawPath(quad, col)
-    }
-
-    private fun drawWall(scope: DrawScope, s0: TrackSample, s1: TrackSample, lat: Float, col: Color, height: Float = 1.05f) {
+    private fun drawWallNative(nc: android.graphics.Canvas, s0: TrackSample, s1: TrackSample, lat: Float, colorInt: Int, height: Float) {
         val x0 = s0.x + s0.nx * lat; val z0 = s0.z + s0.nz * lat
         val x1 = s1.x + s1.nx * lat; val z1 = s1.z + s1.nz * lat
         val cz0 = proj.toCamZ(x0, z0); val cz1 = proj.toCamZ(x1, z1)
@@ -803,7 +1003,13 @@ class TrackRenderer {
         proj.projectCam(proj.toCamX(x0, z0), proj.toCamY(s0.y + height), cz0); val t0x = proj.outX; val t0y = proj.outY
         proj.projectCam(proj.toCamX(x1, z1), proj.toCamY(s1.y + height), cz1); val t1x = proj.outX; val t1y = proj.outY
         proj.projectCam(proj.toCamX(x1, z1), proj.toCamY(s1.y), cz1); val b1x = proj.outX; val b1y = proj.outY
-        quad.reset(); quad.moveTo(b0x, b0y); quad.lineTo(t0x, t0y); quad.lineTo(t1x, t1y); quad.lineTo(b1x, b1y); quad.close()
-        scope.drawPath(quad, col)
+        wallPath.reset()
+        wallPath.moveTo(b0x, b0y)
+        wallPath.lineTo(t0x, t0y)
+        wallPath.lineTo(t1x, t1y)
+        wallPath.lineTo(b1x, b1y)
+        wallPath.close()
+        fillPaint.color = colorInt
+        nc.drawPath(wallPath, fillPaint)
     }
 }

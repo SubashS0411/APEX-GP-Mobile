@@ -145,12 +145,14 @@ fun GarageShowroomScreen(
         var lastNs = 0L
         while (true) {
             withFrameNanos { ns ->
+                if (lastNs != 0L && (ns - lastNs) < 12_000_000L) return@withFrameNanos
                 val dt = if (lastNs == 0L) 1f / 60f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNs = ns
-                frameNanos = ns
+                var dirty = false
                 if (autoSpin) {
                     orbitYaw = (orbitYaw + dt * 0.36f) % (2f * PI.toFloat())
                     targetYaw = orbitYaw
+                    dirty = true
                 } else if (activePreset != "ORBIT") {
                     val blend = (dt * 7.5f).coerceAtMost(1f)
                     var dYaw = (targetYaw - orbitYaw) % (2f * PI.toFloat())
@@ -159,13 +161,24 @@ fun GarageShowroomScreen(
                     orbitYaw += dYaw * blend
                     orbitPitch += (targetPitch - orbitPitch) * blend
                     zoomDist += (targetZoom - zoomDist) * blend
+                    dirty = kotlin.math.abs(dYaw) > 0.002f || kotlin.math.abs(targetPitch - orbitPitch) > 0.002f || kotlin.math.abs(targetZoom - zoomDist) > 0.005f
                 }
                 val drsTgt = if (drsOpenTarget) 1f else 0f
-                drsAnim += (drsTgt - drsAnim) * (dt * 7f).coerceAtMost(1f)
+                if (kotlin.math.abs(drsTgt - drsAnim) > 0.003f) {
+                    drsAnim += (drsTgt - drsAnim) * (dt * 7f).coerceAtMost(1f)
+                    dirty = true
+                }
                 val brkTgt = if (brakeOn) 1f else 0f
-                brakeAnim += (brkTgt - brakeAnim) * (dt * 6f).coerceAtMost(1f)
+                if (kotlin.math.abs(brkTgt - brakeAnim) > 0.003f) {
+                    brakeAnim += (brkTgt - brakeAnim) * (dt * 6f).coerceAtMost(1f)
+                    dirty = true
+                }
                 if (wheelSpinOn) {
                     spinPhase += dt * 16f
+                    dirty = true
+                }
+                if (dirty || steerDemoOn || rainLightOn || frameNanos == 0L) {
+                    frameNanos = ns
                 }
             }
         }
@@ -283,8 +296,8 @@ fun GarageShowroomScreen(
             )
             // Keep Kotlin happy regarding unused rig reference while guaranteeing exposure ready
             if (rig.exposure < -99f) return@Canvas
-            drawOps = statsOut[0]
-            triCount = statsOut[1]
+            if (drawOps != statsOut[0]) drawOps = statsOut[0]
+            if (triCount != statsOut[1]) triCount = statsOut[1]
 
             // Livery atlas mini preview swatch inside top-right corner when canvas is wide enough
             if (liveryBitmap != null && w >= 520f) {

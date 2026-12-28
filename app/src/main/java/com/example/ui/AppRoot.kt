@@ -97,13 +97,18 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
         onDispose { renderer.dispose() }
     }
 
-    // 60+ fps simulation & Canvas frame pump decoupled from Compose HUD state (12 Hz), honoring 30 FPS cap/Battery Saver
+    // 60 fps simulation & Canvas frame pump decoupled from Compose HUD state (12 Hz), honoring 30/60 FPS caps
     LaunchedEffect(vm.engine) {
         var lastNs = 0L
         while (true) {
             withFrameNanos { ns ->
                 val cap = vm.engine.perfMonitor.effectiveFpsCap
-                if (cap == 30 && lastNs != 0L && (ns - lastNs) < 31_000_000L) {
+                val minFrameNs = when {
+                    cap == 30 -> 31_000_000L
+                    cap == 60 -> 12_000_000L // Prevent 90/120 Hz phones from double-rendering
+                    else -> 0L
+                }
+                if (minFrameNs > 0L && lastNs != 0L && (ns - lastNs) < minFrameNs) {
                     return@withFrameNanos
                 }
                 val dt = if (lastNs == 0L) 1f / 60f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
@@ -165,59 +170,20 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 } else false
             }
     ) {
-        // Live 3D-projected procedural track behind Intro, Career Hub, Racing, Paused & Results (skipped inside Showroom)
-        if (screen != AppScreen.GARAGE_SHOWROOM) Canvas(modifier = Modifier.fillMaxSize()) {
-            val timeSec = (frameNanos / 1_000_000_000f)
-            val eng = vm.engine
-            val pCar = eng.playerCar
-            val useCamX: Float
-            val useCamY: Float
-            val useCamZ: Float
-            val useHeading: Float
-            val useShake: Float
-            val useMode: CameraMode
-            if (photoMode) {
-                val baseAngle = pCar.heading + photoYaw
-                val horizDist = photoDist * cos(photoPitch)
-                useCamX = pCar.x - sin(baseAngle) * horizDist
-                useCamY = pCar.y + 1.4f + photoDist * sin(photoPitch)
-                useCamZ = pCar.z - cos(baseAngle) * horizDist
-                useHeading = atan2(pCar.x - useCamX, pCar.z - useCamZ)
-                useShake = 0f
-                useMode = CameraMode.CHASE
-            } else {
-                useCamX = eng.camX
-                useCamY = eng.camY
-                useCamZ = eng.camZ
-                useHeading = eng.camHeading
-                useShake = eng.camShake
-                useMode = eng.cameraMode
-            }
-            renderer.draw(
-                scope = this,
-                track = eng.track,
-                cars = eng.cars,
-                player = pCar,
-                particles = eng.particles,
-                camX = useCamX,
-                camY = useCamY,
-                camZ = useCamZ,
-                camHeading = useHeading,
-                camShake = useShake,
-                camHintIndex = eng.camTrackIndex,
-                alpha = eng.alpha,
-                cameraMode = useMode,
-                quality = eng.quality,
-                timeOfDay = eng.timeOfDayPreset,
-                phase = eng.phase,
-                lights = eng.countdownLights,
-                timeSec = timeSec,
-                leaderCode = hud.leaderboard.firstOrNull()?.code ?: "---",
+        // Live 3D-projected procedural track isolated in its own composable so frameNanos never recomposes AppRoot/HUD
+        if (screen != AppScreen.GARAGE_SHOWROOM) {
+            val leaderCode = hud.leaderboard.firstOrNull()?.code ?: "---"
+            LiveTrackCanvas(
+                renderer = renderer,
+                vm = vm,
+                frameNanosProvider = { frameNanos },
+                photoMode = photoMode,
+                photoYaw = photoYaw,
+                photoPitch = photoPitch,
+                photoDist = photoDist,
+                leaderCode = leaderCode,
                 lapNumber = hud.lap,
-                perfMonitor = eng.perfMonitor,
-                weather = hud.weather,
-                impactFlash = eng.impactFlash,
-                fovPunch = eng.cinematicFovPunch
+                weather = hud.weather
             )
         }
 
@@ -253,22 +219,7 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 }
             )
         } else if (replayMode) {
-            // Read frameNanos so scrubber smoothly tracks live playback progress
-            val tick = frameNanos
-            val r = vm.engine.replay
-            if (tick >= 0L) {
-                ReplayOverlay(
-                    camStyle = r.camStyle,
-                    paused = r.playbackPaused,
-                    speed = r.playbackSpeed,
-                    progress = r.playbackProgress,
-                    onTogglePause = { vm.toggleReplayPause() },
-                    onCycleSpeed = { vm.cycleReplaySpeed() },
-                    onCycleCamStyle = { vm.cycleReplayCamStyle() },
-                    onSeek = { vm.seekReplay(it) },
-                    onExit = { vm.exitReplay() }
-                )
-            }
+            LiveReplayOverlay(vm = vm, frameNanosProvider = { frameNanos })
         } else when (screen) {
             AppScreen.LOADING -> LoadingScreen(progress = progress)
 
@@ -427,6 +378,97 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 onDismiss = { vm.clearBenchSummary() }
             )
         }
+    }
+}
+
+@Composable
+private fun LiveTrackCanvas(
+    renderer: TrackRenderer,
+    vm: CareerViewModel,
+    frameNanosProvider: () -> Long,
+    photoMode: Boolean,
+    photoYaw: Float,
+    photoPitch: Float,
+    photoDist: Float,
+    leaderCode: String,
+    lapNumber: Int,
+    weather: com.example.game.WeatherSnapshot
+) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val timeSec = frameNanosProvider() / 1_000_000_000f
+        val eng = vm.engine
+        val pCar = eng.playerCar
+        val useCamX: Float
+        val useCamY: Float
+        val useCamZ: Float
+        val useHeading: Float
+        val useShake: Float
+        val useMode: CameraMode
+        if (photoMode) {
+            val baseAngle = pCar.heading + photoYaw
+            val horizDist = photoDist * cos(photoPitch)
+            useCamX = pCar.x - sin(baseAngle) * horizDist
+            useCamY = pCar.y + 1.4f + photoDist * sin(photoPitch)
+            useCamZ = pCar.z - cos(baseAngle) * horizDist
+            useHeading = atan2(pCar.x - useCamX, pCar.z - useCamZ)
+            useShake = 0f
+            useMode = CameraMode.CHASE
+        } else {
+            useCamX = eng.camX
+            useCamY = eng.camY
+            useCamZ = eng.camZ
+            useHeading = eng.camHeading
+            useShake = eng.camShake
+            useMode = eng.cameraMode
+        }
+        renderer.draw(
+            scope = this,
+            track = eng.track,
+            cars = eng.cars,
+            player = pCar,
+            particles = eng.particles,
+            camX = useCamX,
+            camY = useCamY,
+            camZ = useCamZ,
+            camHeading = useHeading,
+            camShake = useShake,
+            camHintIndex = eng.camTrackIndex,
+            alpha = eng.alpha,
+            cameraMode = useMode,
+            quality = eng.quality,
+            timeOfDay = eng.timeOfDayPreset,
+            phase = eng.phase,
+            lights = eng.countdownLights,
+            timeSec = timeSec,
+            leaderCode = leaderCode,
+            lapNumber = lapNumber,
+            perfMonitor = eng.perfMonitor,
+            weather = weather,
+            impactFlash = eng.impactFlash,
+            fovPunch = eng.cinematicFovPunch
+        )
+    }
+}
+
+@Composable
+private fun LiveReplayOverlay(
+    vm: CareerViewModel,
+    frameNanosProvider: () -> Long
+) {
+    val tick = frameNanosProvider()
+    val r = vm.engine.replay
+    if (tick >= 0L) {
+        ReplayOverlay(
+            camStyle = r.camStyle,
+            paused = r.playbackPaused,
+            speed = r.playbackSpeed,
+            progress = r.playbackProgress,
+            onTogglePause = { vm.toggleReplayPause() },
+            onCycleSpeed = { vm.cycleReplaySpeed() },
+            onCycleCamStyle = { vm.cycleReplayCamStyle() },
+            onSeek = { vm.seekReplay(it) },
+            onExit = { vm.exitReplay() }
+        )
     }
 }
 

@@ -35,6 +35,10 @@ object TrackPropsRenderer {
         Color(0xFFE11D2E), Color(0xFF00E5FF), Color(0xFFFACC15),
         Color(0xFFF8FAFC), Color(0xFF22C55E), Color(0xFFFB923C), Color(0xFF9333EA)
     )
+    private val crowdPaletteRgb = intArrayOf(
+        0xE11D2E, 0x00E5FF, 0xFACC15, 0xF8FAFC, 0x22C55E, 0xFB923C, 0x9333EA
+    )
+    private val propFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val signPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
         textAlign = Paint.Align.CENTER
@@ -45,8 +49,8 @@ object TrackPropsRenderer {
     private var cachedFloodRadius = -1f
     private var cachedFloodCx = Float.NaN
     private var cachedFloodCy = Float.NaN
-    private val crowdRowDay = Color(0xFF475569)
-    private val crowdRowNight = Color(0xC6334155)
+    private val crowdRowDayInt = 0xFF475569.toInt()
+    private val crowdRowNightInt = 0xC6334155.toInt()
 
     fun drawPropsForSegment(
         scope: DrawScope,
@@ -185,57 +189,80 @@ object TrackPropsRenderer {
                 SceneryKind.GRANDSTAND -> {
                     val gw = (29f * s).coerceIn(10f, 480f)
                     val gh = (12.8f * s).coerceIn(5f, 210f)
-                    // Lower concrete plinth & upper tier steel frame
-                    drawRect(Color(0xFF161C26), Offset(px - gw * 0.5f, py - gh), Size(gw, gh))
-                    drawRect(Color(0xFF232C3B), Offset(px - gw * 0.5f, py - gh * 0.16f), Size(gw, gh * 0.16f))
-                    // Multi-tier roof canopy with underside AO shadow & fascia stripe
-                    drawRect(Color(0xFF0E131B), Offset(px - gw * 0.52f, py - gh * 1.01f), Size(gw * 1.04f, gh * 0.06f))
-                    drawRect(Color(0xFFE2E8F0), Offset(px - gw * 0.54f, py - gh * 1.17f), Size(gw * 1.08f, gh * 0.16f))
-                    drawRect(Color(sponsors.getOrElse(p.colorIndex) { 0xFF00E5FFL }), Offset(px - gw * 0.54f, py - gh * 1.05f), Size(gw * 1.08f, gh * 0.055f))
-                    // Tiered crowd rows: full animated spectators ONLY when close (gw > 96f), batched row strips when mid/far
                     val rows = quality.crowdDensity
-                    val animateCrowd = gw > 96f
+                    val animateCrowd = gw > 140f
                     val wave = if (animateCrowd) sin(timeSec * 3.8f + p.sampleIndex) * 2.2f else 0f
                     val crowdAlpha = if (atm.isNight) 0.78f else 0.94f
-                    if (animateCrowd) {
-                        val cols = (gw / (if (quality == GraphicsQuality.ULTRA) 9f else 12f)).toInt().coerceIn(4, 22)
-                        val cellW = (gw * 0.92f) / cols
-                        for (r in 0 until rows) {
-                            val ry = py - gh * (0.20f + r * 0.155f)
-                            for (c in 0 until cols) {
-                                val col = crowdPalette[(c * 3 + r * 5 + p.colorIndex) % crowdPalette.size]
-                                val bob = if ((c + r) % 3 == 0) wave * (0.6f + (r % 2) * 0.4f) else 0f
-                                drawRect(col.copy(alpha = crowdAlpha), Offset(px - gw * 0.46f + c * cellW, ry + bob), Size(cellW * 0.72f, gh * 0.10f))
+                    val sponsorInt = sponsors.getOrElse(p.colorIndex) { 0xFF00E5FFL }.toInt()
+                    val crowdAInt = (crowdAlpha * 255f).toInt().coerceIn(0, 255)
+                    val midAInt = (crowdAlpha * 0.65f * 255f).toInt().coerceIn(0, 255)
+                    val baseStripInt = if (atm.isNight) crowdRowNightInt else crowdRowDayInt
+                    val colW = (gw * 0.03f).coerceAtLeast(2f)
+
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        propFillPaint.color = 0xFF161C26.toInt()
+                        nc.drawRect(px - gw * 0.5f, py - gh, px + gw * 0.5f, py, propFillPaint)
+                        propFillPaint.color = 0xFF232C3B.toInt()
+                        nc.drawRect(px - gw * 0.5f, py - gh * 0.16f, px + gw * 0.5f, py, propFillPaint)
+                        propFillPaint.color = 0xFF0E131B.toInt()
+                        nc.drawRect(px - gw * 0.52f, py - gh * 1.01f, px + gw * 0.52f, py - gh * 0.95f, propFillPaint)
+                        propFillPaint.color = 0xFFE2E8F0.toInt()
+                        nc.drawRect(px - gw * 0.54f, py - gh * 1.17f, px + gw * 0.54f, py - gh * 1.01f, propFillPaint)
+                        propFillPaint.color = sponsorInt
+                        nc.drawRect(px - gw * 0.54f, py - gh * 1.05f, px + gw * 0.54f, py - gh * 0.995f, propFillPaint)
+
+                        if (animateCrowd) {
+                            val cols = (gw / (if (quality == GraphicsQuality.ULTRA) 14f else 18f)).toInt().coerceIn(4, 14)
+                            val cellW = (gw * 0.92f) / cols
+                            val rowH = gh * 0.10f
+                            val specW = cellW * 0.72f
+                            for (r in 0 until rows) {
+                                val ry = py - gh * (0.20f + r * 0.155f)
+                                for (c in 0 until cols) {
+                                    propFillPaint.color = (crowdAInt shl 24) or crowdPaletteRgb[(c * 3 + r * 5 + p.colorIndex) % crowdPaletteRgb.size]
+                                    val bob = if ((c + r) % 3 == 0) wave * (0.6f + (r % 2) * 0.4f) else 0f
+                                    val sx = px - gw * 0.46f + c * cellW
+                                    nc.drawRect(sx, ry + bob, sx + specW, ry + bob + rowH, propFillPaint)
+                                }
+                            }
+                        } else {
+                            val rowH = gh * 0.10f
+                            for (r in 0 until rows) {
+                                val ry = py - gh * (0.20f + r * 0.155f)
+                                propFillPaint.color = baseStripInt
+                                nc.drawRect(px - gw * 0.46f, ry, px + gw * 0.46f, ry + rowH, propFillPaint)
+                                propFillPaint.color = (midAInt shl 24) or crowdPaletteRgb[(r * 2 + p.colorIndex) % crowdPaletteRgb.size]
+                                nc.drawRect(px - gw * 0.36f, ry, px - gw * 0.08f, ry + rowH, propFillPaint)
+                                propFillPaint.color = (midAInt shl 24) or crowdPaletteRgb[(r * 3 + 1 + p.colorIndex) % crowdPaletteRgb.size]
+                                nc.drawRect(px + gw * 0.08f, ry, px + gw * 0.36f, ry + rowH, propFillPaint)
                             }
                         }
-                    } else {
-                        val baseStrip = if (atm.isNight) crowdRowNight else crowdRowDay
-                        for (r in 0 until rows) {
-                            val ry = py - gh * (0.20f + r * 0.155f)
-                            drawRect(baseStrip, Offset(px - gw * 0.46f, ry), Size(gw * 0.92f, gh * 0.10f))
-                            val accentCol = crowdPalette[(r * 2 + p.colorIndex) % crowdPalette.size]
-                            drawRect(accentCol.copy(alpha = crowdAlpha * 0.65f), Offset(px - gw * 0.36f, ry), Size(gw * 0.28f, gh * 0.10f))
-                            drawRect(crowdPalette[(r * 3 + 1 + p.colorIndex) % crowdPalette.size].copy(alpha = crowdAlpha * 0.65f), Offset(px + gw * 0.08f, ry), Size(gw * 0.28f, gh * 0.10f))
-                        }
+
+                        propFillPaint.color = 0xFF475569.toInt()
+                        nc.drawRect(px - gw * 0.48f, py - gh * 1.03f, px - gw * 0.48f + colW, py, propFillPaint)
+                        nc.drawRect(px + gw * 0.45f, py - gh * 1.03f, px + gw * 0.45f + colW, py, propFillPaint)
                     }
-                    // Steel truss support columns & angled side wing braces
-                    val colW = (gw * 0.03f).coerceAtLeast(2f)
-                    drawRect(Color(0xFF475569), Offset(px - gw * 0.48f, py - gh * 1.03f), Size(colW, gh * 1.03f))
-                    drawRect(Color(0xFF475569), Offset(px + gw * 0.45f, py - gh * 1.03f), Size(colW, gh * 1.03f))
                     if (gw > 56f) {
                         drawLine(Color(0xFF64748B), Offset(px - gw * 0.48f, py - gh * 0.98f), Offset(px - gw * 0.36f, py - gh * 0.68f), 1.6f)
                         drawLine(Color(0xFF64748B), Offset(px + gw * 0.48f, py - gh * 0.98f), Offset(px + gw * 0.36f, py - gh * 0.68f), 1.6f)
                     }
-                    statsOut[0] += 8 + rows; statsOut[1] += 16 + rows * 6
+                    statsOut[0] += 3 + rows; statsOut[1] += 12 + rows * 4
                 }
 
                 SceneryKind.GA_BANK -> {
                     val gw = (24f * s).coerceIn(8f, 360f); val gh = (5.2f * s).coerceIn(3f, 82f)
-                    drawRect(if (atm.isNight) Color(0xFF192B1F) else Color(0xFF2E6135), Offset(px - gw * 0.5f, py - gh), Size(gw, gh))
-                    val dots = if (quality == GraphicsQuality.LOW) 4 else 12
-                    for (d in 0 until dots) {
-                        val dx = px - gw * 0.44f + (d.toFloat() / dots) * gw * 0.88f
-                        drawCircle(crowdPalette[(d + p.colorIndex) % crowdPalette.size], (gh * 0.16f).coerceIn(1.5f, 6f), Offset(dx, py - gh * (0.35f + (d % 2) * 0.35f)))
+                    val dots = if (quality == GraphicsQuality.LOW) 4 else 10
+                    val dotR = (gh * 0.16f).coerceIn(1.5f, 6f)
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        propFillPaint.color = if (atm.isNight) 0xFF192B1F.toInt() else 0xFF2E6135.toInt()
+                        nc.drawRect(px - gw * 0.5f, py - gh, px + gw * 0.5f, py, propFillPaint)
+                        for (d in 0 until dots) {
+                            val dx = px - gw * 0.44f + (d.toFloat() / dots) * gw * 0.88f
+                            propFillPaint.color = (0xFF shl 24) or crowdPaletteRgb[(d + p.colorIndex) % crowdPaletteRgb.size]
+                            nc.drawCircle(dx, py - gh * (0.35f + (d % 2) * 0.35f), dotR, propFillPaint)
+                        }
                     }
                     statsOut[0] += 2; statsOut[1] += 4
                 }

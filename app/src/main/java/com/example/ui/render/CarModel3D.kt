@@ -134,23 +134,23 @@ object CarModel3D {
         val isShowroom = lod == LodLevel.LOD0_SHOWROOM
         val isHero = lod == LodLevel.LOD0_HERO || isShowroom
 
-        // Tessellation knobs tuned for Showroom 15k–20k tris vs lean track LOD0/LOD1
+        // Tessellation knobs tuned for Showroom 15k–20k tris vs ultra-lean track LOD0/LOD1
         val noseRingSegs = when (lod) {
             LodLevel.LOD0_SHOWROOM -> 36
-            LodLevel.LOD0_HERO -> 10
-            LodLevel.LOD1_MID -> 6
+            LodLevel.LOD0_HERO -> 6
+            LodLevel.LOD1_MID -> 4
             else -> 4
         }
         val bodySpanSegs = when (lod) {
             LodLevel.LOD0_SHOWROOM -> 32
-            LodLevel.LOD0_HERO -> 8
-            LodLevel.LOD1_MID -> 5
+            LodLevel.LOD0_HERO -> 6
+            LodLevel.LOD1_MID -> 4
             else -> 4
         }
         val sidepodRingSegs = when (lod) {
             LodLevel.LOD0_SHOWROOM -> 32
-            LodLevel.LOD0_HERO -> 8
-            LodLevel.LOD1_MID -> 5
+            LodLevel.LOD0_HERO -> 6
+            LodLevel.LOD1_MID -> 4
             else -> 4
         }
         val wingChordSegs = when (lod) {
@@ -160,11 +160,11 @@ object CarModel3D {
         }
         val wingSpanSegs = when (lod) {
             LodLevel.LOD0_SHOWROOM -> 32
-            LodLevel.LOD0_HERO -> 3
+            LodLevel.LOD0_HERO -> 1
             else -> 1
         }
-        val tubeSegs = if (isShowroom) 14 else 4
-        val haloArcSegs = if (isShowroom) 30 else 6
+        val tubeSegs = if (isShowroom) 14 else 3
+        val haloArcSegs = if (isShowroom) 30 else 4
 
         // ---- 1. Sculpted Underfloor, Venturi Edge Wing & Multi-Strake Rear Diffuser ----
         buildFloorAndDiffuser(out, lod, isShowroom, isHero)

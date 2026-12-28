@@ -144,10 +144,10 @@ fun PaddockOverviewTab(
             modifier = Modifier.weight(0.95f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            item {
+            item(key = "header_drivers") {
                 Text("DRIVERS CHAMPIONSHIP", style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.sp))
             }
-            items(standings, key = { it.id }) { row ->
+            items(standings, key = { "driver_${it.id}" }) { row ->
                 val rank = standings.indexOf(row) + 1
                 Row(
                     modifier = Modifier
@@ -168,11 +168,11 @@ fun PaddockOverviewTab(
                     Text("${row.points} PTS", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan))
                 }
             }
-            item {
+            item(key = "header_constructors") {
                 Text("CONSTRUCTORS", style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.sp), modifier = Modifier.padding(top = 4.dp))
             }
             val sortedTeams = teams.sortedByDescending { it.constructorPoints }
-            items(sortedTeams, key = { it.id }) { t ->
+            items(sortedTeams, key = { "team_${it.id}" }) { t ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

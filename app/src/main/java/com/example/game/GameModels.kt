@@ -110,28 +110,28 @@ enum class GraphicsQuality(
         label = "LOW", aheadSegments = 64, behindSegments = 8, shadowMode = 0,
         postFxEnabled = false, filmGrain = false, chromaticBoost = false,
         crowdDensity = 1, treeStride = 3, maxParticles = 48, maxSkids = 45,
-        lodCarDistance = 42f, cloudCount = 3, birdCount = 0,
+        lodCarDistance = 36f, cloudCount = 3, birdCount = 0,
         drawAsphaltDetails = false, drawHorizonCity = false, drawHeatHaze = false
     ),
     MEDIUM(
         label = "MEDIUM", aheadSegments = 82, behindSegments = 10, shadowMode = 1,
         postFxEnabled = false, filmGrain = false, chromaticBoost = false,
         crowdDensity = 2, treeStride = 2, maxParticles = 84, maxSkids = 90,
-        lodCarDistance = 68f, cloudCount = 5, birdCount = 2,
+        lodCarDistance = 52f, cloudCount = 5, birdCount = 2,
         drawAsphaltDetails = true, drawHorizonCity = true, drawHeatHaze = false
     ),
     HIGH(
         label = "HIGH", aheadSegments = 98, behindSegments = 12, shadowMode = 2,
         postFxEnabled = true, filmGrain = false, chromaticBoost = true,
         crowdDensity = 4, treeStride = 1, maxParticles = 125, maxSkids = 140,
-        lodCarDistance = 95f, cloudCount = 7, birdCount = 4,
+        lodCarDistance = 76f, cloudCount = 7, birdCount = 4,
         drawAsphaltDetails = true, drawHorizonCity = true, drawHeatHaze = true
     ),
     ULTRA(
         label = "ULTRA", aheadSegments = 118, behindSegments = 14, shadowMode = 2,
         postFxEnabled = true, filmGrain = true, chromaticBoost = true,
         crowdDensity = 5, treeStride = 1, maxParticles = 160, maxSkids = 210,
-        lodCarDistance = 140f, cloudCount = 10, birdCount = 6,
+        lodCarDistance = 105f, cloudCount = 10, birdCount = 6,
         drawAsphaltDetails = true, drawHorizonCity = true, drawHeatHaze = true
     );
 
