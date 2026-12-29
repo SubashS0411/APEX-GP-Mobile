@@ -139,19 +139,19 @@ object CarModel3D {
             LodLevel.LOD0_SHOWROOM -> 36
             LodLevel.LOD0_HERO -> 6
             LodLevel.LOD1_MID -> 4
-            else -> 4
+            LodLevel.LOD2_FAR -> 4
         }
         val bodySpanSegs = when (lod) {
             LodLevel.LOD0_SHOWROOM -> 32
             LodLevel.LOD0_HERO -> 6
             LodLevel.LOD1_MID -> 4
-            else -> 4
+            LodLevel.LOD2_FAR -> 4
         }
         val sidepodRingSegs = when (lod) {
             LodLevel.LOD0_SHOWROOM -> 32
             LodLevel.LOD0_HERO -> 6
             LodLevel.LOD1_MID -> 4
-            else -> 4
+            LodLevel.LOD2_FAR -> 4
         }
         val wingChordSegs = when (lod) {
             LodLevel.LOD0_SHOWROOM -> 8

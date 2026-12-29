@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -48,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -174,7 +177,7 @@ fun IntroScreen(
 ) {
     var showControls by remember { mutableStateOf(false) }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -185,17 +188,12 @@ fun IntroScreen(
             .safeDrawingPadding()
             .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // LEFT PANE: Brand hero & live environment/weather/quality selectors
+        val isCompact = maxWidth < 600.dp || maxWidth < maxHeight
+
+        val leftHeroPane: @Composable (Modifier) -> Unit = { paneMod ->
+            // Brand hero & live environment/weather/quality selectors
             Column(
-                modifier = Modifier
-                    .weight(1.25f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
+                modifier = paneMod,
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.Start
             ) {
@@ -220,7 +218,7 @@ fun IntroScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "APEX",
-                        style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = 46.sp, letterSpacing = 3.sp)
+                        style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = if (isCompact) 36.sp else 46.sp, letterSpacing = 3.sp)
                     )
                     Box(
                         modifier = Modifier
@@ -228,13 +226,15 @@ fun IntroScreen(
                             .background(RacingRed)
                             .padding(horizontal = 10.dp, vertical = 2.dp)
                     ) {
-                        Text("GP", style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = 36.sp))
+                        Text("GP", style = MaterialTheme.typography.displayLarge.copy(color = TextPrimary, fontSize = if (isCompact) 28.sp else 36.sp))
                     }
-                    Text(
-                        "LANDSCAPE EDITION",
-                        style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 2.sp),
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
+                    if (!isCompact) {
+                        Text(
+                            "LANDSCAPE EDITION",
+                            style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 2.sp),
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -297,12 +297,12 @@ fun IntroScreen(
                     }
                 }
             }
+        }
 
-            // RIGHT PANE: Live 3D Hero Turntable Preview + Primary CTAs
+        val rightCtaPane: @Composable (Modifier) -> Unit = { paneMod ->
+            // Live 3D Hero Turntable Preview + Primary CTAs
             Column(
-                modifier = Modifier
-                    .weight(0.78f)
-                    .widthIn(max = 330.dp)
+                modifier = paneMod
                     .clip(RoundedCornerShape(16.dp))
                     .background(PanelGlass)
                     .border(1.dp, HairlineBorder, RoundedCornerShape(16.dp))
@@ -333,7 +333,8 @@ fun IntroScreen(
                         Icon(Icons.Filled.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "CONTINUE · S${existingCareer.season} R${existingCareer.currentRound.coerceAtMost(6)}",
+                            if (existingCareer.offSeasonOpen) "CONTINUE · S${existingCareer.season} OFF-SEASON"
+                            else "CONTINUE · S${existingCareer.season} R${existingCareer.currentRound.coerceAtMost(6)}",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         )
                     }
@@ -396,6 +397,26 @@ fun IntroScreen(
                     Spacer(Modifier.width(6.dp))
                     Text("CONTROLS & PIT GUIDE", style = MaterialTheme.typography.labelMedium.copy(color = TextSecondary))
                 }
+            }
+        }
+
+        if (isCompact) {
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                leftHeroPane(Modifier.fillMaxWidth())
+                rightCtaPane(Modifier.fillMaxWidth().widthIn(max = 420.dp))
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                leftHeroPane(Modifier.weight(1.25f).fillMaxHeight().verticalScroll(rememberScrollState()))
+                rightCtaPane(Modifier.weight(0.78f).widthIn(max = 330.dp).verticalScroll(rememberScrollState()))
             }
         }
 
@@ -605,35 +626,25 @@ fun NewCareerScreen(
     var selectedTeamId by remember { mutableStateOf(starterTeams.first().id) }
     val selectedTeam = starterTeams.firstOrNull { it.id == selectedTeamId } ?: starterTeams.first()
 
-    var customPrimary by remember { mutableStateOf(selectedTeam.primaryColorArgb) }
-    var customSecondary by remember { mutableStateOf(selectedTeam.accentColorArgb) }
-    var customHelmet by remember { mutableStateOf(0xFF00E5FFL) }
+    var customPrimary by remember { mutableLongStateOf(selectedTeam.primaryColorArgb) }
+    var customSecondary by remember { mutableLongStateOf(selectedTeam.accentColorArgb) }
+    var customHelmet by remember { mutableLongStateOf(0xFF00E5FFL) }
     var hasEditedColors by remember { mutableStateOf(false) }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xDC0E1116))
             .safeDrawingPadding()
+            .imePadding()
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = 860.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(PanelGraphite)
-                .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Left: Driver Identity, Rookie Team Picker & CTAs
+        val isCompact = maxWidth < 600.dp || maxWidth < maxHeight
+        val identityPane: @Composable (Modifier) -> Unit = { paneMod ->
+            // Driver Identity, Rookie Team Picker & CTAs
             Column(
-                modifier = Modifier
-                    .weight(0.95f)
-                    .verticalScroll(rememberScrollState()),
+                modifier = paneMod,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("NEW CAREER DRIVER", style = MaterialTheme.typography.headlineSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold))
@@ -715,8 +726,9 @@ fun NewCareerScreen(
                     ) { Text("SIGN & ENTER", fontWeight = FontWeight.Bold) }
                 }
             }
+        }
 
-            // Right: Live 3D Custom Car Livery Editor
+        val liveryPane: @Composable (Modifier) -> Unit = { paneMod ->
             LiveryEditorSection(
                 teamId = selectedTeam.id,
                 carNumber = selectedTeam.carNumber,
@@ -740,10 +752,40 @@ fun NewCareerScreen(
                     customHelmet = 0xFF00E5FFL
                     hasEditedColors = false
                 },
-                modifier = Modifier
-                    .weight(1.05f)
-                    .verticalScroll(rememberScrollState())
+                modifier = paneMod
             )
+        }
+
+        if (isCompact) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(PanelGraphite)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                identityPane(Modifier.fillMaxWidth())
+                liveryPane(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 860.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(PanelGraphite)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                identityPane(Modifier.weight(0.95f).verticalScroll(rememberScrollState()))
+                liveryPane(Modifier.weight(1.05f).verticalScroll(rememberScrollState()))
+            }
         }
     }
 }

@@ -213,7 +213,7 @@ object CareerLogic {
         requestedWinBonus: Int,
         requestedSeasons: Int
     ): NegotiationOutcome {
-        val fairSalary = (38_000 + team.tier * 28_000 + reputation * 520).toInt()
+        val fairSalary = 38_000 + team.tier * 28_000 + reputation * 520
         val fairWinBonus = 30_000 + team.tier * 22_000 + reputation * 260
         val repBonus = (reputation - baseOffer.minReputation).coerceAtLeast(-20)
 
@@ -247,6 +247,13 @@ object CareerLogic {
             }
             else -> {
                 val newPatience = max(0, baseOffer.patience - ((abs(demandIndex - maxAcceptThreshold) * 95f).toInt().coerceIn(22, 42)))
+                if (newPatience <= 0) {
+                    val rejected = baseOffer.copy(status = "REJECTED", patience = 0)
+                    return NegotiationOutcome.Rejected(
+                        rejected,
+                        "${team.name} ended negotiations. Build reputation or explore other offers."
+                    )
+                }
                 val counterSalary = ((requestedSalary + fairSalary) * 0.5f).toInt().coerceAtMost((fairSalary * 1.12f).toInt())
                 val counterBonus = ((requestedWinBonus + fairWinBonus) * 0.5f).toInt().coerceAtMost((fairWinBonus * 1.15f).toInt())
                 val counter = baseOffer.copy(

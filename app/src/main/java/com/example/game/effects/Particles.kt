@@ -1,6 +1,7 @@
 package com.example.game.effects
 
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 
 enum class ParticleKind { SMOKE, SPARK, FLAME, HEAT, SPRAY, DUST, DEBRIS, BACKFIRE }
@@ -212,6 +213,13 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
     fun step(dt: Float) {
         var alive = 0
         val pLimit = activeParticleLimit
+        // Frame-rate-independent decay factors matching the original 60 FPS tuning
+        val d94 = exp(-3.713f * dt)
+        val d92 = exp(-5.003f * dt)
+        val d91 = exp(-5.659f * dt)
+        val d95 = exp(-3.078f * dt)
+        val d88 = exp(-7.670f * dt)
+        val d86 = exp(-9.049f * dt)
         for (i in 0 until pLimit) {
             val p = items[i]
             if (!p.active) continue
@@ -225,21 +233,21 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
             when (p.kind) {
                 ParticleKind.SPARK -> p.vy -= 14f * dt
                 ParticleKind.SMOKE -> {
-                    p.vx *= 0.94f; p.vz *= 0.94f; p.size += dt * 1.9f
+                    p.vx *= d94; p.vz *= d94; p.size += dt * 1.9f
                 }
-                ParticleKind.FLAME -> { p.size *= 0.92f }
+                ParticleKind.FLAME -> { p.size *= d92 }
                 ParticleKind.HEAT -> {
                     p.vy += 1.4f * dt
                     p.size += dt * 1.2f
                 }
                 ParticleKind.SPRAY -> {
                     p.vy -= 5.2f * dt
-                    p.vx *= 0.92f; p.vz *= 0.92f
+                    p.vx *= d92; p.vz *= d92
                     p.size += dt * 1.45f
                 }
                 ParticleKind.DUST -> {
-                    p.vx *= 0.91f; p.vz *= 0.91f
-                    p.vy *= 0.95f
+                    p.vx *= d91; p.vz *= d91
+                    p.vy *= d95
                     p.size += dt * 2.15f
                 }
                 ParticleKind.DEBRIS -> {
@@ -252,12 +260,12 @@ class Particles(maxParticles: Int = 160, maxSkids: Int = 220) {
                 }
                 ParticleKind.BACKFIRE -> {
                     // Combusting exhaust tongue expands rapidly then tapers sharply against rushing air
-                    p.vx *= 0.88f; p.vz *= 0.88f
+                    p.vx *= d88; p.vz *= d88
                     p.vy += 0.9f * dt
                     if (p.life < p.maxLife * 0.32f) {
                         p.size += dt * 1.15f
                     } else {
-                        p.size *= 0.86f
+                        p.size *= d86
                     }
                 }
             }

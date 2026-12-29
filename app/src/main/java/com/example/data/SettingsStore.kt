@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,8 +15,10 @@ import com.example.game.SteerControlMode
 import com.example.game.TimeOfDayPreset
 import com.example.game.WeatherPreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.apexSettingsDataStore by preferencesDataStore(name = "apex_gp_settings")
 
@@ -55,7 +58,9 @@ class SettingsStore(private val context: Context) {
         val STEER_MODE = stringPreferencesKey("steer_control_mode")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.apexSettingsDataStore.data.map { prefs ->
+    val settingsFlow: Flow<AppSettings> = context.apexSettingsDataStore.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map { prefs ->
         val q = prefs[Keys.QUALITY]?.let { name -> GraphicsQuality.entries.firstOrNull { it.name == name } } ?: GraphicsQuality.HIGH
         val tod = prefs[Keys.TIME_OF_DAY]?.let { name -> TimeOfDayPreset.entries.firstOrNull { it.name == name } } ?: TimeOfDayPreset.AUTO
         val w = prefs[Keys.WEATHER]?.let { name -> WeatherPreset.entries.firstOrNull { it.name == name } } ?: WeatherPreset.DYNAMIC
@@ -85,7 +90,10 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun hasSavedQuality(): Boolean =
-        context.apexSettingsDataStore.data.first().contains(Keys.QUALITY)
+        context.apexSettingsDataStore.data
+            .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+            .first()
+            .contains(Keys.QUALITY)
 
     suspend fun setQuality(quality: GraphicsQuality) {
         context.apexSettingsDataStore.edit { it[Keys.QUALITY] = quality.name }

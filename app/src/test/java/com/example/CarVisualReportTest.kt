@@ -45,9 +45,12 @@ class CarVisualReportTest {
 
     @Test
     fun renderCarViewsAndMeasure() {
-        val phase = System.getenv("CAR_PHASE") ?: "after"
-        val outDir = File("docs/car-views").let {
+        val phase = System.getenv("CAR_PHASE") ?: System.getProperty("car.phase") ?: "after"
+        val updateDocs = System.getProperty("car.updateDocs") == "true" || System.getenv("CAR_UPDATE_DOCS") == "1"
+        val outDir = if (updateDocs) {
             if (File("app").exists()) File("docs/car-views") else File("../docs/car-views")
+        } else {
+            File("build/reports/car-views")
         }
         outDir.mkdirs()
 

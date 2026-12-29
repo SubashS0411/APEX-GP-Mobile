@@ -40,6 +40,7 @@ class TrackRenderer {
     private val rainStroke = Stroke(width = 1.6f)
     private val proj = SceneProjector()
     private val carOrder = ArrayList<Vehicle>(4)
+    private val carDepths = FloatArray(4)
     private val stats = IntArray(2) // [0] = drawOps, [1] = triangles
     private val skyEnvCache = SkyEnvironmentCache()
 
@@ -84,8 +85,12 @@ class TrackRenderer {
 
     // Pre-allocated scratch buffers for projecting track segment wall offsets (zero per-frame alloc)
     private val segIndices = IntArray(180)
+    private val segEnds = IntArray(180)
     private val segSteps = IntArray(180)
     private val segOffsets = IntArray(180)
+    // Sutherland-Hodgman near-plane clip scratch buffers (max 5 verts after clipping a quad)
+    private val clipInX = FloatArray(8); private val clipInY = FloatArray(8); private val clipInZ = FloatArray(8)
+    private val clipOutX = FloatArray(8); private val clipOutY = FloatArray(8); private val clipOutZ = FloatArray(8)
 
     // Pre-allocated color ints & Compose Colors
     private val runoffColorInt = 0xFF354556.toInt()
@@ -226,7 +231,7 @@ class TrackRenderer {
                 endY = hz + 24f
             )
         }
-        val fogKey = atm.fogArgb + hz.toInt().toLong() * 17L
+        val fogKey = (atm.fogArgb * 31L) + hz.toInt().toLong() * 17L + atm.fogAlpha.toBits().toLong()
         if (cachedFogKey != fogKey || cachedFogBrush == null) {
             cachedFogKey = fogKey
             cachedFogBrush = Brush.verticalGradient(
@@ -267,8 +272,8 @@ class TrackRenderer {
                 stats[0] += 1
             }
 
-            // 2. Sun / Moon glow & halo (cached brush keyed by quantized sun position + color)
-            val sunX = (w * 0.5f - (camHeading / 3.14159f) * w * 0.85f + w * 2f) % w
+            // 2. Sun / Moon glow & halo (integer period per 2π prevents ±π heading wrap jump)
+            val sunX = (w * 0.5f - (camHeading / 6.2831855f) * w + w * 2f) % w
             val sunY = hz * atm.sunPosY
             val sr = minOf(w, h) * 0.062f
             val qSunX = (sunX * 0.25f).toLong()
@@ -297,10 +302,12 @@ class TrackRenderer {
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
                     if (quality.cloudCount > 0) {
+                        val cloudSpan = w + 280f
+                        val cloudParallax = (camHeading / 6.2831855f) * cloudSpan
                         for (ci in 0 until quality.cloudCount) {
                             val speed = 5f + (ci % 3) * 2.8f
-                            val base = (ci * 241f + timeSec * speed - camHeading * 140f)
-                            val cx = ((base % (w + 280f)) + (w + 280f)) % (w + 280f) - 140f
+                            val base = (ci * 241f + timeSec * speed - cloudParallax)
+                            val cx = ((base % cloudSpan) + cloudSpan) % cloudSpan - 140f
                             val cy = hz * (0.12f + (ci % 4) * 0.125f)
                             val cw = 78f + (ci % 3) * 38f
                             fillPaint.color = cloudBaseInt
@@ -315,8 +322,10 @@ class TrackRenderer {
                     }
                     if (quality.birdCount > 0 && !atm.isNight) {
                         birdNativePath.reset()
+                        val birdSpan = w + 80f
+                        val birdParallax = (camHeading / 6.2831855f) * birdSpan
                         for (bi in 0 until quality.birdCount) {
-                            val bx = (((bi * 183f + timeSec * (18f + bi * 2f) - camHeading * 160f) % (w + 80f)) + (w + 80f)) % (w + 80f) - 40f
+                            val bx = (((bi * 183f + timeSec * (18f + bi * 2f) - birdParallax) % birdSpan) + birdSpan) % birdSpan - 40f
                             val by = hz * (0.28f + (bi % 3) * 0.10f) + sin(timeSec * 2.5f + bi) * 5f
                             val flap = sin(timeSec * 9f + bi * 1.3f) * 4f
                             birdNativePath.moveTo(bx - 7f, by + flap)
@@ -389,24 +398,28 @@ class TrackRenderer {
             wallAoPath.reset()
 
             var visCount = 0
+            var prevI0 = -1
             var offset = ahead
             while (offset >= -behind) {
-                // Aggressive far-segment LOD: merge distant spans with zero near visual loss
+                // Aggressive far-segment LOD: merge distant spans while stitching exact prevI0 edge (no LOD gaps)
                 val segStep = when {
                     offset > 56 -> 3
                     offset > 28 -> 2
                     else -> 1
                 }
                 val i0 = (baseIdx + offset + n) % n
-                val i1 = (i0 + segStep) % n
+                val i1 = if (prevI0 >= 0) prevI0 else (i0 + segStep) % n
+                prevI0 = i0
+                val spanLen = ((i1 - i0 + n) % n).coerceAtLeast(1)
                 val s0 = track.samples[i0]; val s1 = track.samples[i1]
-                if (proj.toCamZ(s0.x, s0.z) < proj.nearPlane && proj.toCamZ(s1.x, s1.z) < proj.nearPlane) {
+                if (proj.toCamZ(s0.x, s0.z) < proj.nearPlane - 30f && proj.toCamZ(s1.x, s1.z) < proj.nearPlane - 30f) {
                     offset -= segStep
                     continue
                 }
                 if (visCount < segIndices.size) {
                     segIndices[visCount] = i0
-                    segSteps[visCount] = segStep
+                    segEnds[visCount] = i1
+                    segSteps[visCount] = spanLen
                     segOffsets[visCount] = offset
                     visCount++
                 }
@@ -453,7 +466,7 @@ class TrackRenderer {
                     }
                     appendQuad(edgeLinePath, s0, s1, -rw, -rw + 0.28f)
                     appendQuad(edgeLinePath, s0, s1, rw - 0.28f, rw)
-                    if (i0 % 4 == 0) appendQuad(centerDashPath, s0, s1, -0.14f, 0.14f)
+                    if ((i0 % 4) < spanLen) appendQuad(centerDashPath, s0, s1, -0.14f, 0.14f)
                 }
 
                 if (s0.t >= GameConfig.PIT_LANE_ENTRY_T || s0.t <= GameConfig.PIT_LANE_EXIT_T) {
@@ -469,19 +482,22 @@ class TrackRenderer {
                     if (inBox) {
                         appendQuad(pitBoxGlowPath, s0, s1, rw + 1.4f, rw + 5.2f)
                         appendQuad(pitBoxInnerPath, s0, s1, rw + 1.8f, rw + 4.8f)
-                    } else if (i0 % 6 == 0) {
+                    } else if ((i0 % 6) < spanLen) {
                         appendQuad(pitMarkPath, s0, s1, rw + 3.0f, rw + 3.4f)
                     }
                 }
 
-                if (i0 == n - 12 || i0 == n - 18 || i0 == n - 24 || i0 == n - 30) {
-                    val slotLat = if ((i0 / 6) % 2 == 0) -3.0f else 3.0f
-                    appendQuad(gridMarkPath, s0, s1, slotLat - 1.1f, slotLat + 1.1f)
-                }
-                if (i0 == 0 || i0 == 1) {
-                    for (sq in 0..7) {
-                        val l = -rw + (sq / 8f) * (rw * 2f); val r = -rw + ((sq + 1) / 8f) * (rw * 2f)
-                        appendQuad(if ((sq + i0) % 2 == 0) checkerLightPath else checkerDarkPath, s0, s1, l, r)
+                for (sub in 0 until spanLen) {
+                    val idx = (i0 + sub) % n
+                    if (idx == n - 12 || idx == n - 18 || idx == n - 24 || idx == n - 30) {
+                        val slotLat = if ((idx / 6) % 2 == 0) -3.0f else 3.0f
+                        appendQuad(gridMarkPath, s0, s1, slotLat - 1.1f, slotLat + 1.1f)
+                    }
+                    if (idx == 0 || idx == 1) {
+                        for (sq in 0..7) {
+                            val l = -rw + (sq / 8f) * (rw * 2f); val r = -rw + ((sq + 1) / 8f) * (rw * 2f)
+                            appendQuad(if ((sq + idx) % 2 == 0) checkerLightPath else checkerDarkPath, s0, s1, l, r)
+                        }
                     }
                 }
                 if (offset < 48) {
@@ -530,13 +546,52 @@ class TrackRenderer {
             }
             stats[0] += 20; stats[1] += visCount * 14
 
-            // 6B. Back-to-front vertical kerb lips, pit walls, concrete barriers & trackside props
+            // 6B. Accumulating asphalt skid marks flat on road before walls/props/cars
+            val sLimit = particles.activeSkidLimit
+            var skidCount = 0
+            drawIntoCanvas { canvas ->
+                val nc = canvas.nativeCanvas
+                for (si in 0 until sLimit) {
+                    val sk = particles.skids[si]
+                    if (!sk.active || sk.alpha < 0.06f) continue
+                    if (!proj.project(sk.x, sk.y, sk.z)) continue
+                    val x1 = proj.outX; val y1 = proj.outY
+                    if (!proj.project(sk.x2, sk.y, sk.z2)) continue
+                    val aInt = (sk.alpha * 255f).toInt().coerceIn(0, 255)
+                    strokePaint.color = (aInt shl 24) or 0x080A0E
+                    strokePaint.strokeWidth = (sk.width * 13f).coerceIn(2f, 5f)
+                    nc.drawLine(x1, y1, proj.outX, proj.outY, strokePaint)
+                    skidCount++
+                }
+            }
+            stats[0] += skidCount
+
+            // Prepare depth-sorted cars (farthest -> nearest) to interleave with walls, bridges & gantries
+            carOrder.clear()
+            for (c in cars) if (!(cameraMode == CameraMode.COCKPIT && c.isPlayer)) carOrder.add(c)
+            carOrder.sortByDescending {
+                proj.toCamZ(it.interpX(alpha), it.interpZ(alpha))
+            }
+            for (ci in carOrder.indices) {
+                val c = carOrder[ci]
+                carDepths[ci] = proj.toCamZ(c.interpX(alpha), c.interpZ(alpha))
+            }
+            var nextCarIdx = 0
+
+            // 7-8. Back-to-front vertical kerb lips, pit walls, barriers, props/bridges/gantries interleaved with cars
             for (vi in 0 until visCount) {
                 val i0 = segIndices[vi]
                 val segStep = segSteps[vi]
                 val segOff = segOffsets[vi]
-                val i1 = (i0 + segStep) % n
+                val i1 = segEnds[vi]
                 val s0 = track.samples[i0]; val s1 = track.samples[i1]
+                val segCamZ = proj.toCamZ(s0.x, s0.z)
+
+                while (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) {
+                    CarRenderer.drawCar(this, carOrder[nextCarIdx], proj, alpha, atm, quality, stats, wet, timeSec, envSkyReflect)
+                    nextCarIdx++
+                }
+
                 val alt = (i0 / 2) % 2 == 0
                 val showKerb = abs(s0.curvature) > 0.0038f || i0 % 38 < 2
                 val drawPitWall = (s0.t >= GameConfig.PIT_LANE_ENTRY_T || s0.t <= GameConfig.PIT_LANE_EXIT_T) &&
@@ -599,34 +654,11 @@ class TrackRenderer {
                 }
             }
 
-            // 7. Accumulating asphalt skid marks batched in ONE native drawIntoCanvas pass
-            val sLimit = particles.activeSkidLimit
-            var skidCount = 0
-            drawIntoCanvas { canvas ->
-                val nc = canvas.nativeCanvas
-                for (si in 0 until sLimit) {
-                    val sk = particles.skids[si]
-                    if (!sk.active || sk.alpha < 0.06f) continue
-                    if (!proj.project(sk.x, sk.y, sk.z)) continue
-                    val x1 = proj.outX; val y1 = proj.outY
-                    if (!proj.project(sk.x2, sk.y, sk.z2)) continue
-                    val aInt = (sk.alpha * 255f).toInt().coerceIn(0, 255)
-                    strokePaint.color = (aInt shl 24) or 0x080A0E
-                    strokePaint.strokeWidth = (sk.width * 13f).coerceIn(2f, 5f)
-                    nc.drawLine(x1, y1, proj.outX, proj.outY, strokePaint)
-                    skidCount++
-                }
+            // Flush remaining cars closer to the camera than the nearest rendered segment
+            while (nextCarIdx < carOrder.size) {
+                CarRenderer.drawCar(this, carOrder[nextCarIdx], proj, alpha, atm, quality, stats, wet, timeSec, envSkyReflect)
+                nextCarIdx++
             }
-            stats[0] += skidCount
-
-            // 8. Depth-sorted 4 cars with LOD & lighting
-            carOrder.clear()
-            for (c in cars) if (!(cameraMode == CameraMode.COCKPIT && c.isPlayer)) carOrder.add(c)
-            carOrder.sortByDescending {
-                val dx = it.interpX(alpha) - camX; val dz = it.interpZ(alpha) - camZ
-                dx * dx + dz * dz
-            }
-            for (c in carOrder) CarRenderer.drawCar(this, c, proj, alpha, atm, quality, stats, wet, timeSec, envSkyReflect)
 
             // 9. Pooled lit smoke, sparks, dust, debris, boost flame, spray & backfire in ONE native pass
             val smokeRgb = SkyEnvironmentCache.lerpArgb(if (atm.isNight) 0xFF94A3B8L else 0xFFEAEFF5L, atm.sunColorArgb, if (atm.isNight) 0.08f else 0.22f).toInt() and 0xFFFFFF
@@ -867,7 +899,7 @@ class TrackRenderer {
                     }
                 }
 
-                val vKey = w.toInt() * 17 + h.toInt()
+                val vKey = (w.toInt() * 17 + h.toInt()) * 31 + quality.ordinal
                 if (cachedVignetteKey != vKey || cachedVignetteBrush == null) {
                     cachedVignetteKey = vKey
                     cachedVignetteBrush = Brush.radialGradient(
@@ -892,7 +924,7 @@ class TrackRenderer {
                 }
                 stats[0] += 5
             } else if (quality == GraphicsQuality.MEDIUM) {
-                val vKey = w.toInt() * 17 + h.toInt()
+                val vKey = (w.toInt() * 17 + h.toInt()) * 31 + quality.ordinal
                 if (cachedVignetteKey != vKey || cachedVignetteBrush == null) {
                     cachedVignetteKey = vKey
                     cachedVignetteBrush = Brush.radialGradient(
@@ -943,11 +975,12 @@ class TrackRenderer {
     private fun drawCitySkyline(scope: DrawScope, w: Float, hz: Float, camHeading: Float, atm: AtmosphereProfile, timeSec: Float) {
         val baseInt = if (atm.isNight) 0xFF0E1420.toInt() else ((0xA6 shl 24) or (atm.hillFarArgb.toInt() and 0xFFFFFF))
         val winInt = 0xCCFFE5A3.toInt()
-        val shift = (camHeading / 3.14159f) * w * 0.45f
+        val citySpan = w + 120f
+        val shift = (camHeading / 6.2831855f) * citySpan
         scope.drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
             for (i in 0..17) {
-                val bx = (((i * 92f - shift) % (w + 120f)) + (w + 120f)) % (w + 120f) - 60f
+                val bx = (((i * 92f - shift) % citySpan) + citySpan) % citySpan - 60f
                 val bw = 20f + (i % 4) * 11f
                 val bh = 16f + ((i * 29) % 44)
                 fillPaint.color = baseInt
@@ -971,38 +1004,67 @@ class TrackRenderer {
         val r0x = s0.x + s0.nx * lr; val r0z = s0.z + s0.nz * lr
         val l1x = s1.x + s1.nx * ll; val l1z = s1.z + s1.nz * ll
         val r1x = s1.x + s1.nx * lr; val r1z = s1.z + s1.nz * lr
-        var zl0 = proj.toCamZ(l0x, l0z); var zr0 = proj.toCamZ(r0x, r0z)
-        var zl1 = proj.toCamZ(l1x, l1z); var zr1 = proj.toCamZ(r1x, r1z)
         val n = proj.nearPlane
-        if (zl0 < n && zl1 < n && zr0 < n && zr1 < n) return
-        var xl0 = proj.toCamX(l0x, l0z); var yl0 = proj.toCamY(s0.y)
-        var xr0 = proj.toCamX(r0x, r0z); var yr0 = proj.toCamY(s0.y)
-        var xl1 = proj.toCamX(l1x, l1z); var yl1 = proj.toCamY(s1.y)
-        var xr1 = proj.toCamX(r1x, r1z); var yr1 = proj.toCamY(s1.y)
-        if (zl0 < n && zl1 >= n) { val t = (n - zl0) / (zl1 - zl0); xl0 += (xl1 - xl0) * t; yl0 += (yl1 - yl0) * t; zl0 = n }
-        if (zr0 < n && zr1 >= n) { val t = (n - zr0) / (zr1 - zr0); xr0 += (xr1 - xr0) * t; yr0 += (yr1 - yr0) * t; zr0 = n }
-        if (zl1 < n && zl0 >= n) { val t = (n - zl1) / (zl0 - zl1); xl1 += (xl0 - xl1) * t; yl1 += (yl0 - yl1) * t; zl1 = n }
-        if (zr1 < n && zr0 >= n) { val t = (n - zr1) / (zr0 - zr1); xr1 += (xr0 - xr1) * t; yr1 += (yr0 - yr1) * t; zr1 = n }
-        proj.projectCam(xl0, yl0, zl0); val p0x = proj.outX; val p0y = proj.outY
-        proj.projectCam(xr0, yr0, zr0); val p1x = proj.outX; val p1y = proj.outY
-        proj.projectCam(xr1, yr1, zr1); val p2x = proj.outX; val p2y = proj.outY
-        proj.projectCam(xl1, yl1, zl1); val p3x = proj.outX; val p3y = proj.outY
-        path.moveTo(p0x, p0y)
-        path.lineTo(p1x, p1y)
-        path.lineTo(p2x, p2y)
-        path.lineTo(p3x, p3y)
+
+        clipInX[0] = proj.toCamX(l0x, l0z); clipInY[0] = proj.toCamY(s0.y); clipInZ[0] = proj.toCamZ(l0x, l0z)
+        clipInX[1] = proj.toCamX(r0x, r0z); clipInY[1] = proj.toCamY(s0.y); clipInZ[1] = proj.toCamZ(r0x, r0z)
+        clipInX[2] = proj.toCamX(r1x, r1z); clipInY[2] = proj.toCamY(s1.y); clipInZ[2] = proj.toCamZ(r1x, r1z)
+        clipInX[3] = proj.toCamX(l1x, l1z); clipInY[3] = proj.toCamY(s1.y); clipInZ[3] = proj.toCamZ(l1x, l1z)
+
+        // Full zero-alloc Sutherland-Hodgman clip against z >= nearPlane (handles half-side & corner clips)
+        var outCount = 0
+        for (i in 0 until 4) {
+            val j = (i + 1) and 3
+            val z0 = clipInZ[i]; val z1 = clipInZ[j]
+            val in0 = z0 >= n; val in1 = z1 >= n
+            if (in0 && in1) {
+                clipOutX[outCount] = clipInX[j]; clipOutY[outCount] = clipInY[j]; clipOutZ[outCount] = z1
+                outCount++
+            } else if (in0 && !in1) {
+                val t = (n - z0) / (z1 - z0)
+                clipOutX[outCount] = clipInX[i] + (clipInX[j] - clipInX[i]) * t
+                clipOutY[outCount] = clipInY[i] + (clipInY[j] - clipInY[i]) * t
+                clipOutZ[outCount] = n
+                outCount++
+            } else if (!in0 && in1) {
+                val t = (n - z0) / (z1 - z0)
+                clipOutX[outCount] = clipInX[i] + (clipInX[j] - clipInX[i]) * t
+                clipOutY[outCount] = clipInY[i] + (clipInY[j] - clipInY[i]) * t
+                clipOutZ[outCount] = n
+                outCount++
+                clipOutX[outCount] = clipInX[j]; clipOutY[outCount] = clipInY[j]; clipOutZ[outCount] = z1
+                outCount++
+            }
+        }
+        if (outCount < 3) return
+        proj.projectCam(clipOutX[0], clipOutY[0], clipOutZ[0])
+        path.moveTo(proj.outX, proj.outY)
+        for (k in 1 until outCount) {
+            proj.projectCam(clipOutX[k], clipOutY[k], clipOutZ[k])
+            path.lineTo(proj.outX, proj.outY)
+        }
         path.close()
     }
 
     private fun drawWallNative(nc: android.graphics.Canvas, s0: TrackSample, s1: TrackSample, lat: Float, colorInt: Int, height: Float) {
-        val x0 = s0.x + s0.nx * lat; val z0 = s0.z + s0.nz * lat
-        val x1 = s1.x + s1.nx * lat; val z1 = s1.z + s1.nz * lat
-        val cz0 = proj.toCamZ(x0, z0); val cz1 = proj.toCamZ(x1, z1)
-        if (cz0 < proj.nearPlane || cz1 < proj.nearPlane) return
-        proj.projectCam(proj.toCamX(x0, z0), proj.toCamY(s0.y), cz0); val b0x = proj.outX; val b0y = proj.outY
-        proj.projectCam(proj.toCamX(x0, z0), proj.toCamY(s0.y + height), cz0); val t0x = proj.outX; val t0y = proj.outY
-        proj.projectCam(proj.toCamX(x1, z1), proj.toCamY(s1.y + height), cz1); val t1x = proj.outX; val t1y = proj.outY
-        proj.projectCam(proj.toCamX(x1, z1), proj.toCamY(s1.y), cz1); val b1x = proj.outX; val b1y = proj.outY
+        val wx0 = s0.x + s0.nx * lat; val wz0 = s0.z + s0.nz * lat
+        val wx1 = s1.x + s1.nx * lat; val wz1 = s1.z + s1.nz * lat
+        var cz0 = proj.toCamZ(wx0, wz0); var cz1 = proj.toCamZ(wx1, wz1)
+        val n = proj.nearPlane
+        if (cz0 < n && cz1 < n) return
+        var cx0 = proj.toCamX(wx0, wz0); var by0 = proj.toCamY(s0.y); var ty0 = proj.toCamY(s0.y + height)
+        var cx1 = proj.toCamX(wx1, wz1); var by1 = proj.toCamY(s1.y); var ty1 = proj.toCamY(s1.y + height)
+        if (cz0 < n) {
+            val t = (n - cz0) / (cz1 - cz0)
+            cx0 += (cx1 - cx0) * t; by0 += (by1 - by0) * t; ty0 += (ty1 - ty0) * t; cz0 = n
+        } else if (cz1 < n) {
+            val t = (n - cz1) / (cz0 - cz1)
+            cx1 += (cx0 - cx1) * t; by1 += (by0 - by1) * t; ty1 += (ty0 - ty1) * t; cz1 = n
+        }
+        proj.projectCam(cx0, by0, cz0); val b0x = proj.outX; val b0y = proj.outY
+        proj.projectCam(cx0, ty0, cz0); val t0x = proj.outX; val t0y = proj.outY
+        proj.projectCam(cx1, ty1, cz1); val t1x = proj.outX; val t1y = proj.outY
+        proj.projectCam(cx1, by1, cz1); val b1x = proj.outX; val b1y = proj.outY
         wallPath.reset()
         wallPath.moveTo(b0x, b0y)
         wallPath.lineTo(t0x, t0y)

@@ -60,7 +60,7 @@ class ReplayRecorder(
         if (playbackActive || cars.isEmpty()) return
         sampleAccum += dt
         if (sampleAccum < 0.10f) return
-        sampleAccum = 0f
+        sampleAccum = (sampleAccum - 0.10f).coerceAtMost(0.10f)
 
         val slot = writeCursor
         timeBuf[slot] = raceTimeSec
@@ -123,7 +123,10 @@ class ReplayRecorder(
 
     fun stepPlayback(dt: Float, cars: List<Vehicle>): Float {
         if (!playbackActive || frameCount < 2) return 0f
-        val duration = maxOf(0.5f, (frameCount - 1) * 0.10f)
+        val start = if (frameCount < capacity) 0 else writeCursor
+        val t0 = timeBuf[start]
+        val tEnd = timeBuf[(start + frameCount - 1) % capacity]
+        val duration = maxOf(0.5f, tEnd - t0)
         if (!playbackPaused) {
             playbackProgress += (dt * playbackSpeed) / duration
             if (playbackProgress > 1f) playbackProgress = 0f
@@ -135,12 +138,34 @@ class ReplayRecorder(
     fun applyFrameToCars(progress: Float, cars: List<Vehicle>) {
         if (frameCount < 2 || cars.isEmpty()) return
         val clamped = progress.coerceIn(0f, 1f)
-        val fPos = clamped * (frameCount - 1)
-        val i0 = fPos.toInt().coerceIn(0, frameCount - 2)
-        val i1 = i0 + 1
-        val frac = fPos - i0
-
         val start = if (frameCount < capacity) 0 else writeCursor
+        val t0 = timeBuf[start]
+        val tEnd = timeBuf[(start + frameCount - 1) % capacity]
+        val span = tEnd - t0
+        val i0: Int
+        val i1: Int
+        val frac: Float
+        if (span > 0.05f) {
+            val targetT = t0 + clamped * span
+            var lo = 0
+            var hi = frameCount - 2
+            while (lo < hi) {
+                val mid = (lo + hi + 1) ushr 1
+                if (timeBuf[(start + mid) % capacity] <= targetT) lo = mid else hi = mid - 1
+            }
+            i0 = lo
+            i1 = i0 + 1
+            val ts0 = timeBuf[(start + i0) % capacity]
+            val ts1 = timeBuf[(start + i1) % capacity]
+            val segDt = ts1 - ts0
+            frac = if (segDt > 0.0001f) ((targetT - ts0) / segDt).coerceIn(0f, 1f) else 0f
+        } else {
+            val fPos = clamped * (frameCount - 1)
+            i0 = fPos.toInt().coerceIn(0, frameCount - 2)
+            i1 = i0 + 1
+            frac = fPos - i0
+        }
+
         val s0 = (start + i0) % capacity
         val s1 = (start + i1) % capacity
         val b0 = s0 * maxCars

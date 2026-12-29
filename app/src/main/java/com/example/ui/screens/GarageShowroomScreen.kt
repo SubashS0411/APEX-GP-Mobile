@@ -132,13 +132,14 @@ fun GarageShowroomScreen(
     }
 
     val activeMeta = liveries[selectedTeamIdx]
-    val liveryBitmap = remember(activeMeta.teamId, activeMeta.primaryArgb, activeMeta.number) {
+    val cacheGen = CarTextureAtlas.cacheGeneration
+    val liveryBitmap = remember(activeMeta.teamId, activeMeta.primaryArgb, activeMeta.accentArgb, activeMeta.number, quality, cacheGen) {
         CarTextureAtlas.getLiveryAtlas(
             teamId = activeMeta.teamId,
             primaryArgb = activeMeta.primaryArgb,
             accentArgb = activeMeta.accentArgb,
             number = activeMeta.number
-        )?.asImageBitmap()
+        )?.takeIf { !it.isRecycled }?.asImageBitmap()
     }
 
     LaunchedEffect(Unit) {

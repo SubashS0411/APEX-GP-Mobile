@@ -1,8 +1,11 @@
 package com.example.ui.hud
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +15,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
@@ -25,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +110,7 @@ fun PerfOverlayPanel(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -202,11 +210,18 @@ fun BenchSummaryDialog(
     summary: BenchSummary,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
     val passBudget = summary.p95FrameMs <= 33.33f && summary.framesOver50ms == 0
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xC60A0D12))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .safeDrawingPadding()
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -218,6 +233,7 @@ fun BenchSummaryDialog(
                 .clip(RoundedCornerShape(16.dp))
                 .background(PanelGraphite)
                 .border(1.dp, if (passBudget) SignalGreen else SignalGold, RoundedCornerShape(16.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -240,16 +256,16 @@ fun BenchSummaryDialog(
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCell("AVG FPS", "${summary.avgFps}", AccentCyan)
-                MetricCell("AVG MS", "%.1f".format(summary.avgFrameMs), TextPrimary)
-                MetricCell("P95 MS", "%.1f".format(summary.p95FrameMs), if (summary.p95FrameMs <= 33.3f) SignalGreen else RacingRed)
-                MetricCell("WORST", "%.1f".format(summary.worstFrameMs), if (summary.worstFrameMs <= 50f) SignalGreen else RacingRed)
+                MetricCell("AVG FPS", "${summary.avgFps}", AccentCyan, Modifier.weight(1f))
+                MetricCell("AVG MS", "%.1f".format(summary.avgFrameMs), TextPrimary, Modifier.weight(1f))
+                MetricCell("P95 MS", "%.1f".format(summary.p95FrameMs), if (summary.p95FrameMs <= 33.3f) SignalGreen else RacingRed, Modifier.weight(1f))
+                MetricCell("WORST", "%.1f".format(summary.worstFrameMs), if (summary.worstFrameMs <= 50f) SignalGreen else RacingRed, Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                MetricCell(">33MS", "${summary.framesOver33ms}", SignalGold)
-                MetricCell(">50MS", "${summary.framesOver50ms}", if (summary.framesOver50ms == 0) SignalGreen else RacingRed)
-                MetricCell("DRAW", "${summary.avgDrawOps}", TextPrimary)
-                MetricCell("HEAP", "${summary.peakHeapMb}MB", TextSecondary)
+                MetricCell(">33MS", "${summary.framesOver33ms}", SignalGold, Modifier.weight(1f))
+                MetricCell(">50MS", "${summary.framesOver50ms}", if (summary.framesOver50ms == 0) SignalGreen else RacingRed, Modifier.weight(1f))
+                MetricCell("DRAW", "${summary.avgDrawOps}", TextPrimary, Modifier.weight(1f))
+                MetricCell("HEAP", "${summary.peakHeapMb}MB", TextSecondary, Modifier.weight(1f))
             }
 
             Column(
@@ -286,8 +302,8 @@ fun BenchSummaryDialog(
 }
 
 @Composable
-private fun MetricCell(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(82.dp)) {
+private fun MetricCell(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
         Text(label, style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
         Text(
             value,

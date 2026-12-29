@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import com.example.game.TelemetrySnapshot
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.BgCarbon
@@ -58,6 +60,7 @@ fun AnalogSteerPad(
 ) {
     var dragging by remember { mutableStateOf(false) }
     var steerNorm by remember { mutableFloatStateOf(0f) }
+    val latestAnalogSteer by rememberUpdatedState(onAnalogSteer)
 
     Box(
         modifier = modifier
@@ -72,13 +75,14 @@ fun AnalogSteerPad(
                 shape = RoundedCornerShape(16.dp)
             )
             .pointerInput(Unit) {
-                val maxRangePx = 76.dp.toPx()
+                val maxRangePx = 76.dp.toPx().coerceAtLeast(1f)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     val startX = down.position.x
                     dragging = true
                     steerNorm = 0f
-                    onAnalogSteer(0f, true)
+                    latestAnalogSteer(0f, true)
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -87,13 +91,13 @@ fun AnalogSteerPad(
                             val dx = ch.position.x - startX
                             val value = (dx / maxRangePx).coerceIn(-1f, 1f)
                             steerNorm = value
-                            onAnalogSteer(value, true)
+                            latestAnalogSteer(value, true)
                             ch.consume()
                         }
                     } finally {
                         dragging = false
                         steerNorm = 0f
-                        onAnalogSteer(0f, false)
+                        latestAnalogSteer(0f, false)
                     }
                 }
             },
@@ -208,11 +212,11 @@ fun PhysicsDebugCard(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "LAT %+.1fg".format(telemetry.latG),
+                    String.format(Locale.US, "LAT %+.1fg", telemetry.latG),
                     style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                 )
                 Text(
-                    "LON %+.1fg".format(telemetry.longG),
+                    String.format(Locale.US, "LON %+.1fg", telemetry.longG),
                     style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontSize = 8.sp)
                 )
                 if (telemetry.anyLocked) {
@@ -223,7 +227,9 @@ fun PhysicsDebugCard(
                 }
             }
             Text(
-                "SLIP %+.1f° · F %.1f/%.1f · R %.1f/%.1f".format(
+                String.format(
+                    Locale.US,
+                    "SLIP %+.1f° · F %.1f/%.1f · R %.1f/%.1f",
                     telemetry.bodySlipDeg,
                     telemetry.flSlipDeg,
                     telemetry.frSlipDeg,

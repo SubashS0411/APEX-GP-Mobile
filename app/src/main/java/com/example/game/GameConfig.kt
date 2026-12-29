@@ -58,8 +58,8 @@ object GameConfig {
     const val BASE_TOP_SPEED = 89.5f        // ~322 km/h (DRS -> ~335 km/h)
     const val REVERSE_TOP_SPEED = 20.0f
     const val WHEEL_RADIUS_M = 0.33f
-    const val FINAL_DRIVE = 3.85f
-    val GEAR_RATIOS = floatArrayOf(2.68f, 2.06f, 1.66f, 1.38f, 1.18f, 1.02f, 0.89f, 0.79f)
+    const val FINAL_DRIVE = 5.82f
+    val GEAR_RATIOS = floatArrayOf(1.90f, 1.58f, 1.35f, 1.18f, 1.05f, 0.95f, 0.86f, 0.79f)
     val GEAR_THRESHOLDS = floatArrayOf(0f, 16f, 27f, 38f, 49f, 60f, 71f, 82f, 114f)
     const val RPM_IDLE = 4200f
     const val RPM_MAX = 13400f
@@ -148,7 +148,7 @@ object GameConfig {
     const val PIT_STOP_DURATION_SEC = 2.5f  // Fast 2.5 s tyre swap
     const val PIT_LANE_ENTRY_T = 0.88f
     const val PIT_LANE_EXIT_T = 0.10f
-    const val PIT_LANE_MIN_LAT = ROAD_HALF_WIDTH + 0.6f
+    const val PIT_LANE_MIN_LAT = ROAD_HALF_WIDTH + 1.6f
     const val PIT_LANE_MAX_LAT = ROAD_HALF_WIDTH + 5.8f
     const val PIT_BOX_TARGET_LAT = ROAD_HALF_WIDTH + 3.4f
     const val PIT_BOX_T_MIN = 0.965f

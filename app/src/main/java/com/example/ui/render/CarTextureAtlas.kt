@@ -83,12 +83,20 @@ object CarTextureAtlas {
     fun metaForTeam(teamId: String): LiveryMeta =
         teamLiveries.firstOrNull { it.teamId == teamId } ?: teamLiveries.first()
 
-    private var cacheDir: File? = null
+    @Volatile private var cacheDir: File? = null
+    @Volatile var cacheGeneration: Int = 0
+        private set
+    private val lock = Any()
     private var qualityScale: Float = 1.0f
     private var activeScaleTag: String = "h"
     private var carbonBitmap: Bitmap? = null
     private var carbonShader: BitmapShader? = null
-    private val liveryBitmaps = HashMap<String, Bitmap>(4)
+    private const val MAX_LIVERY_CACHE = 8
+    private val liveryBitmaps = object : LinkedHashMap<String, Bitmap>(MAX_LIVERY_CACHE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
+            return size > MAX_LIVERY_CACHE
+        }
+    }
 
     /** Configures persistent disk cache directory (native IndexedDB equivalent). */
     fun setCacheDir(dir: File?) {
@@ -96,7 +104,7 @@ object CarTextureAtlas {
     }
 
     /** Adjusts procedural texture resolution scale by GraphicsQuality tier. */
-    fun applyQuality(quality: GraphicsQuality) {
+    fun applyQuality(quality: GraphicsQuality) = synchronized(lock) {
         val targetScale = when (quality) {
             GraphicsQuality.LOW -> 0.50f
             GraphicsQuality.MEDIUM -> 0.75f
@@ -110,7 +118,7 @@ object CarTextureAtlas {
         if (targetScale != qualityScale) {
             qualityScale = targetScale
             activeScaleTag = tag
-            dispose()
+            disposeLocked()
         }
     }
 
@@ -126,29 +134,34 @@ object CarTextureAtlas {
         }
     }
 
-    /** Releases non-essential cached bitmaps cleanly on OS trimMemory (recreated lazily on demand). */
+    /** Releases cached bitmap references cleanly on OS trimMemory (recreated lazily on demand). */
     fun trimMemory() {
         dispose()
     }
 
     /** Estimated GPU/RAM bitmap bytes held by cached procedural car textures. */
     val memoryBytes: Long
-        get() {
+        get() = synchronized(lock) {
             var total = 0L
             carbonBitmap?.let { if (!it.isRecycled) total += it.byteCount.toLong() }
             for (bmp in liveryBitmaps.values) {
                 if (!bmp.isRecycled) total += bmp.byteCount.toLong()
             }
-            return total
+            total
         }
 
-    fun getCarbonShader(): BitmapShader? {
-        carbonShader?.let { return it }
-        return try {
+    fun getCarbonShader(): BitmapShader? = synchronized(lock) {
+        val existingBmp = carbonBitmap
+        carbonShader?.let {
+            if (existingBmp != null && !existingBmp.isRecycled) return@synchronized it
+        }
+        try {
             val size = (512 * qualityScale).toInt().coerceAtLeast(128)
             val cacheFile = cacheDir?.let { File(it, "carbon_${activeScaleTag}_$size.png") }
             val loaded = if (cacheFile != null && cacheFile.exists()) {
-                BitmapFactory.decodeFile(cacheFile.absolutePath)
+                BitmapFactory.decodeFile(cacheFile.absolutePath).also {
+                    if (it == null) runCatching { cacheFile.delete() }
+                }
             } else null
             val bmp = loaded ?: run {
                 val created = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -177,19 +190,23 @@ object CarTextureAtlas {
         }
     }
 
-    fun getLiveryAtlas(teamId: String, primaryArgb: Long, accentArgb: Long, number: Int): Bitmap? {
-        val key = "$teamId:$primaryArgb:$number:$activeScaleTag"
-        liveryBitmaps[key]?.let { if (!it.isRecycled) return it }
-        return try {
+    fun getLiveryAtlas(teamId: String, primaryArgb: Long, accentArgb: Long, number: Int): Bitmap? = synchronized(lock) {
+        val key = "$teamId:$primaryArgb:$accentArgb:$number:$activeScaleTag"
+        liveryBitmaps[key]?.let { if (!it.isRecycled) return@synchronized it }
+        try {
             val w = (1024 * qualityScale).toInt().coerceAtLeast(256)
             val h = (512 * qualityScale).toInt().coerceAtLeast(128)
-            val safeFile = cacheDir?.let { File(it, "livery_${teamId}_${number}_${primaryArgb.toString(16)}_$activeScaleTag.png") }
+            val safeFile = cacheDir?.let {
+                File(it, "livery_${teamId}_${number}_${primaryArgb.toString(16)}_${accentArgb.toString(16)}_$activeScaleTag.png")
+            }
             val cached = if (safeFile != null && safeFile.exists()) {
-                BitmapFactory.decodeFile(safeFile.absolutePath)
+                BitmapFactory.decodeFile(safeFile.absolutePath).also {
+                    if (it == null) runCatching { safeFile.delete() }
+                }
             } else null
             if (cached != null) {
                 liveryBitmaps[key] = cached
-                return cached
+                return@synchronized cached
             }
 
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -255,22 +272,29 @@ object CarTextureAtlas {
 
     private fun saveBitmapQuietly(bmp: Bitmap, file: File) {
         try {
-            FileOutputStream(file).use { out ->
+            val tmp = File(file.parentFile, "${file.name}.${System.nanoTime()}.tmp")
+            FileOutputStream(tmp).use { out ->
                 bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
             }
         } catch (_: Throwable) {
             // Disk cache is opportunistic; ignore storage full/read-only failures cleanly
         }
     }
 
-    fun dispose() {
+    fun dispose() = synchronized(lock) {
+        disposeLocked()
+    }
+
+    // Clear references instead of calling recycle() so Compose ImageBitmaps never crash mid-frame.
+    private fun disposeLocked() {
         carbonShader = null
-        carbonBitmap?.let { if (!it.isRecycled) it.recycle() }
         carbonBitmap = null
-        for (bmp in liveryBitmaps.values) {
-            if (!bmp.isRecycled) bmp.recycle()
-        }
         liveryBitmaps.clear()
+        cacheGeneration++
     }
 
     private fun darkenArgb(argb: Int, mult: Float): Int {

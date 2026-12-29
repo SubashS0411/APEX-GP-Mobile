@@ -229,6 +229,7 @@ class PerfMonitor {
 
     fun onQualityChanged(newQuality: GraphicsQuality) {
         lowFpsDurationSec = 0f
+        thermalLowFpsSec = 0f
         dynamicScale = 1.0f
         scaleAdjustAccum = 0f
         if (dismissedForQuality != newQuality) {

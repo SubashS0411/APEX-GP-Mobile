@@ -1,5 +1,6 @@
 package com.example.data
 
+import androidx.room.withTransaction
 import com.example.career.CareerLogic
 import com.example.career.NegotiationOutcome
 import com.example.career.UpgradeDepartment
@@ -9,7 +10,8 @@ import kotlinx.coroutines.flow.Flow
 /**
  * Clean Repository abstracting Room DAO operations from ViewModels and UI.
  */
-class CareerRepository(private val dao: CareerDao) {
+class CareerRepository(private val db: CareerDatabase) {
+    private val dao: CareerDao = db.careerDao()
     val profileFlow: Flow<CareerProfile?> = dao.observeProfile()
     val teamsFlow: Flow<List<TeamEntity>> = dao.observeTeams()
     val contractsFlow: Flow<List<ContractEntity>> = dao.observeContracts()
@@ -21,7 +23,7 @@ class CareerRepository(private val dao: CareerDao) {
         driverCode: String,
         helmetColorArgb: Long,
         starterTeamId: String
-    ) {
+    ) = db.withTransaction {
         dao.clearProfile()
         dao.clearTeams()
         dao.clearContracts()
@@ -54,20 +56,20 @@ class CareerRepository(private val dao: CareerDao) {
         dao.upsertStandings(CareerLogic.buildStandings(profile, teams))
     }
 
-    suspend fun purchaseUpgrade(dept: UpgradeDepartment): Boolean {
-        val profile = dao.getProfile() ?: return false
+    suspend fun purchaseUpgrade(dept: UpgradeDepartment): Boolean = db.withTransaction {
+        val profile = dao.getProfile() ?: return@withTransaction false
         val teams = dao.getTeams()
-        val team = teams.firstOrNull { it.id == profile.activeTeamId } ?: return false
+        val team = teams.firstOrNull { it.id == profile.activeTeamId } ?: return@withTransaction false
         val curLevel = CareerLogic.levelFor(team, dept)
-        if (curLevel >= CareerLogic.MAX_UPGRADE_LEVEL) return false
+        if (curLevel >= CareerLogic.MAX_UPGRADE_LEVEL) return@withTransaction false
 
         val moneyCost = CareerLogic.upgradeCostMoney(curLevel)
         val rdCost = CareerLogic.upgradeCostRd(curLevel)
-        if (profile.budget < moneyCost || profile.rdPoints < rdCost) return false
+        if (profile.budget < moneyCost || profile.rdPoints < rdCost) return@withTransaction false
 
         dao.updateTeam(CareerLogic.applyUpgrade(team, dept))
         dao.upsertProfile(profile.copy(budget = profile.budget - moneyCost, rdPoints = profile.rdPoints - rdCost))
-        return true
+        true
     }
 
     suspend fun negotiateOffer(
@@ -75,11 +77,12 @@ class CareerRepository(private val dao: CareerDao) {
         requestedSalary: Int,
         requestedWinBonus: Int,
         requestedSeasons: Int
-    ): NegotiationOutcome? {
-        val profile = dao.getProfile() ?: return null
+    ): NegotiationOutcome? = db.withTransaction {
+        val profile = dao.getProfile() ?: return@withTransaction null
         val contracts = dao.getContracts()
-        val offer = contracts.firstOrNull { it.id == contractId } ?: return null
-        val team = dao.getTeams().firstOrNull { it.id == offer.teamId } ?: return null
+        val offer = contracts.firstOrNull { it.id == contractId } ?: return@withTransaction null
+        if (offer.status != "OFFER") return@withTransaction null
+        val team = dao.getTeams().firstOrNull { it.id == offer.teamId } ?: return@withTransaction null
 
         val outcome = CareerLogic.evaluateNegotiation(
             baseOffer = offer,
@@ -101,16 +104,16 @@ class CareerRepository(private val dao: CareerDao) {
                 dao.upsertContract(outcome.rejectedContract)
             }
         }
-        return outcome
+        outcome
     }
 
-    suspend fun acceptOfferDirectly(contractId: String): Boolean {
-        val profile = dao.getProfile() ?: return false
+    suspend fun acceptOfferDirectly(contractId: String): Boolean = db.withTransaction {
+        val profile = dao.getProfile() ?: return@withTransaction false
         val contracts = dao.getContracts()
-        val offer = contracts.firstOrNull { it.id == contractId } ?: return false
-        if (offer.status == "REJECTED") return false
+        val offer = contracts.firstOrNull { it.id == contractId } ?: return@withTransaction false
+        if (offer.status != "OFFER") return@withTransaction false
         signContract(offer.copy(status = "ACTIVE"), profile, contracts)
-        return true
+        true
     }
 
     private suspend fun signContract(
@@ -133,11 +136,30 @@ class CareerRepository(private val dao: CareerDao) {
         )
         dao.upsertProfile(newProfile)
 
-        // Rebuild driver standings if switching teams during off-season
-        if (profile.offSeasonOpen) {
+        // Keep finished-season standings intact during off-season (rebuilt on startNextSeason).
+        // For mid-season switches, swap driver seat affiliations without wiping accumulated points.
+        if (!profile.offSeasonOpen && signed.teamId != profile.activeTeamId) {
             val teams = dao.getTeams()
-            dao.clearStandings()
-            dao.upsertStandings(CareerLogic.buildStandings(newProfile, teams))
+            val oldTeam = teams.firstOrNull { it.id == profile.activeTeamId }
+            val newTeam = teams.firstOrNull { it.id == signed.teamId }
+            if (oldTeam != null && newTeam != null) {
+                val updatedStandings = dao.getStandings().map { row ->
+                    when {
+                        row.isPlayer -> row.copy(teamId = newTeam.id, colorArgb = newTeam.primaryColorArgb)
+                        row.id == newTeam.id -> DriverStandingEntity(
+                            id = oldTeam.id,
+                            displayName = oldTeam.aiDriverName,
+                            code = oldTeam.aiDriverCode,
+                            teamId = oldTeam.id,
+                            colorArgb = oldTeam.primaryColorArgb,
+                            isPlayer = false
+                        )
+                        else -> row
+                    }
+                }
+                dao.clearStandings()
+                dao.upsertStandings(updatedStandings)
+            }
         }
     }
 
@@ -152,14 +174,20 @@ class CareerRepository(private val dao: CareerDao) {
         playerTotalTimeSec: Float,
         playerBestLapSec: Float,
         fastestLapHolderId: String
-    ): WeekendPayout? {
-        val profile = dao.getProfile() ?: return null
+    ): WeekendPayout? = db.withTransaction {
+        val profile = dao.getProfile() ?: return@withTransaction null
+        if (profile.offSeasonOpen || dao.countResultsForRound(profile.season, profile.currentRound) > 0) {
+            return@withTransaction null
+        }
         val teams = dao.getTeams()
         val standings = dao.getStandings()
         val contracts = dao.getContracts()
-        val activeContract = contracts.firstOrNull { it.id == "contract_${profile.activeTeamId}" }
+        val activeContract = contracts.firstOrNull {
+            it.id == "contract_${profile.activeTeamId}" && it.status == "ACTIVE"
+        }
 
-        val playerPos = (raceOrderIds.indexOf("player") + 1).coerceIn(1, 4)
+        val rawPlayerIdx = raceOrderIds.indexOf("player")
+        val playerPos = if (rawPlayerIdx < 0) 4 else (rawPlayerIdx + 1).coerceIn(1, 4)
         val playerGotFl = fastestLapHolderId == "player"
         val payout = CareerLogic.calculateWeekendPayout(playerPos, playerGotFl, activeContract)
 
@@ -211,32 +239,36 @@ class CareerRepository(private val dao: CareerDao) {
 
         val seasonFinished = profile.currentRound >= CareerLogic.SEASONS_ROUNDS
         val sortedFinal = updatedStandings.sortedWith(
-            compareByDescending<DriverStandingEntity> { it.points }.thenByDescending { it.wins }
+            compareByDescending<DriverStandingEntity> { it.points }
+                .thenByDescending { it.wins }
+                .thenByDescending { it.podiums }
         )
         val playerChampRank = sortedFinal.indexOfFirst { it.isPlayer } + 1
         val wonTitle = seasonFinished && playerChampRank == 1
 
-        // Update contract satisfaction
-        activeContract?.let { c ->
+        // Update contract satisfaction and remaining seasons
+        val updatedActiveContract = activeContract?.let { c ->
             val satDelta = when {
                 playerPos <= c.objectiveRank -> 8
                 playerPos == c.objectiveRank + 1 -> 1
                 else -> -8
             }
-            dao.upsertContract(
-                c.copy(
-                    teamSatisfaction = (c.teamSatisfaction + satDelta).coerceIn(10, 100),
-                    seasonsRemaining = if (seasonFinished) (c.seasonsRemaining - 1).coerceAtLeast(0) else c.seasonsRemaining
-                )
+            c.copy(
+                teamSatisfaction = (c.teamSatisfaction + satDelta).coerceIn(10, 100),
+                seasonsRemaining = if (seasonFinished) (c.seasonsRemaining - 1).coerceAtLeast(0) else c.seasonsRemaining
             )
         }
+        if (updatedActiveContract != null) {
+            dao.upsertContract(updatedActiveContract)
+        }
 
+        val newRep = (profile.reputation + payout.reputationDelta).coerceIn(5, 100)
         dao.upsertProfile(
             profile.copy(
                 currentRound = if (seasonFinished) CareerLogic.SEASONS_ROUNDS + 1 else profile.currentRound + 1,
                 budget = profile.budget + payout.totalMoney,
                 rdPoints = profile.rdPoints + payout.rdPoints,
-                reputation = (profile.reputation + payout.reputationDelta).coerceIn(5, 100),
+                reputation = newRep,
                 totalWins = profile.totalWins + if (playerPos == 1) 1 else 0,
                 totalPodiums = profile.totalPodiums + if (playerPos <= 3) 1 else 0,
                 totalFastestLaps = profile.totalFastestLaps + if (playerGotFl) 1 else 0,
@@ -247,21 +279,23 @@ class CareerRepository(private val dao: CareerDao) {
         )
 
         if (seasonFinished) {
-            // Refresh competing off-season contract offers using updated reputation
-            val newRep = (profile.reputation + payout.reputationDelta).coerceIn(5, 100)
+            // Preserve negotiated multi-season active contracts; refresh expired & rival offers
             val refreshedOffers = updatedTeams.map { team ->
                 val isCurrent = team.id == profile.activeTeamId
-                val cur = activeContract
-                val status = if (isCurrent && (cur?.seasonsRemaining ?: 0) > 1) "ACTIVE" else "OFFER"
-                CareerLogic.createContractOfferForTeam(team, newRep, status)
+                if (isCurrent && updatedActiveContract != null && updatedActiveContract.seasonsRemaining >= 1) {
+                    updatedActiveContract
+                } else {
+                    CareerLogic.createContractOfferForTeam(team, newRep, "OFFER")
+                }
             }
             dao.upsertContracts(refreshedOffers)
         }
-        return payout
+        payout
     }
 
-    suspend fun startNextSeason() {
-        val profile = dao.getProfile() ?: return
+    suspend fun startNextSeason() = db.withTransaction {
+        val profile = dao.getProfile() ?: return@withTransaction
+        if (!profile.offSeasonOpen) return@withTransaction
         val nextSeason = profile.season + 1
         val evolvedTeams = CareerLogic.evolveAiTeamsForNewSeason(dao.getTeams(), profile.activeTeamId, nextSeason)
         val newProfile = profile.copy(

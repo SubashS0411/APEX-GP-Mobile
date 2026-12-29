@@ -25,7 +25,7 @@ object PitLaneSystem {
 
     /**
      * Advances a car's pit-lane lifecycle (ON_TRACK -> IN_LANE -> BOXED -> EXITING -> ON_TRACK).
-     * Returns true on the exact tick a pit stop finishes so audio/UI can trigger celebration cues.
+     * Invokes [onStopComplete] on the exact tick a pit stop finishes so audio/UI can trigger cues.
      */
     fun updateCar(
         car: Vehicle,
@@ -39,9 +39,12 @@ object PitLaneSystem {
 
         when (car.pitState) {
             PitState.ON_TRACK -> {
-                if (inZone && inLat && car.trackT >= GameConfig.PIT_LANE_ENTRY_T && car.forwardSpeed > 2f) {
+                val inEntryCorridor = car.trackT >= GameConfig.PIT_LANE_ENTRY_T && car.trackT < GameConfig.PIT_BOX_T_MIN
+                if (inEntryCorridor && inLat && car.forwardSpeed > 2f) {
                     car.pitState = PitState.IN_LANE
-                    car.pitTargetCompound = weather.recommendedCompound()
+                    if (!car.isPlayer || !car.pitCompoundManuallySelected) {
+                        car.pitTargetCompound = weather.recommendedCompound()
+                    }
                 }
             }
 
@@ -59,7 +62,9 @@ object PitLaneSystem {
                 if (isInPitBoxT(car.trackT)) {
                     car.pitState = PitState.BOXED
                     car.pitTimerSec = GameConfig.PIT_STOP_DURATION_SEC
-                    car.pitTargetCompound = weather.recommendedCompound()
+                    if (!car.isPlayer || !car.pitCompoundManuallySelected) {
+                        car.pitTargetCompound = weather.recommendedCompound()
+                    }
                     car.vx = 0f; car.vz = 0f; car.speed = 0f; car.forwardSpeed = 0f; car.lateralSpeed = 0f
                     car.angularVel = 0f
                 }
@@ -72,6 +77,7 @@ object PitLaneSystem {
                 if (car.pitTimerSec <= 0f) {
                     car.pitTimerSec = 0f
                     car.tyreCompound = car.pitTargetCompound
+                    car.pitCompoundManuallySelected = false
                     car.tyreWear = 0f
                     car.pitStopsCompleted++
                     car.aiWantsPit = false

@@ -44,7 +44,17 @@ class SkyEnvironmentCache {
         quality: GraphicsQuality
     ): LightingRig {
         val targetSize = DeviceTierDetector.envMapSize(quality)
-        val key = atm.skyTopArgb xor (atm.skyBottomArgb shl 1) xor (preset.ordinal.toLong() shl 20) xor (targetSize.toLong() shl 24)
+        var key = atm.skyTopArgb
+        key = key * 31L + atm.skyBottomArgb
+        key = key * 31L + atm.sunColorArgb
+        key = key * 31L + atm.fogArgb
+        key = key * 31L + atm.groundArgb
+        key = key * 31L + atm.shadowDirX.toBits().toLong()
+        key = key * 31L + atm.sunPosY.toBits().toLong()
+        key = key * 31L + (if (atm.isNight) 1L else 0L)
+        key = key * 31L + preset.ordinal.toLong()
+        key = key * 31L + quality.ordinal.toLong()
+        key = key * 31L + targetSize.toLong()
         if (key == cachedKey && envStripArgb.size == targetSize) {
             return cachedRig
         }
@@ -191,7 +201,7 @@ class SkyEnvironmentCache {
         }
 
         fun lerpArgb(a: Long, b: Long, tRaw: Float): Long {
-            val t = min(1f, max(0f, tRaw))
+            val t = if (tRaw.isFinite()) min(1f, max(0f, tRaw)) else 0f
             val inv = 1f - t
             val al = (a ushr 24) and 0xFF
             val r = (((a ushr 16) and 0xFF) * inv + ((b ushr 16) and 0xFF) * t).toLong().coerceIn(0, 255)

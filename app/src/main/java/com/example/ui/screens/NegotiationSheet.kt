@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -84,6 +86,7 @@ fun NegotiationSheet(
                 .background(PanelGraphite)
                 .border(1.dp, Color(team.primaryColorArgb), RoundedCornerShape(18.dp))
                 .clickable(enabled = false) {}
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
@@ -142,7 +145,7 @@ fun NegotiationSheet(
                 )
             }
 
-            if (offer.status != "REJECTED") {
+            if (offer.status == "OFFER") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { onSubmitCounter(reqSalary, reqBonus, reqSeasons) },

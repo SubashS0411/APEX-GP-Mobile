@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,14 +80,23 @@ fun WeatherRadarWidget(
     modifier: Modifier = Modifier
 ) {
     val radarModel = remember { DopplerRadarModel() }
-    radarModel.update(
-        circuitRound = track.definition.round,
-        weather = weather,
-        raceTimeSec = raceTimeSec,
-        quality = quality
-    )
+    val alertLevel = when {
+        weather.condition == WeatherCondition.HEAVY_RAIN || weather.rainIntensity >= 0.55f -> 2
+        weather.condition == WeatherCondition.LIGHT_RAIN || weather.wetness >= 0.2f -> 1
+        else -> 0
+    }
+    if (expanded) {
+        SideEffect {
+            radarModel.update(
+                circuitRound = track.definition.round,
+                weather = weather,
+                raceTimeSec = raceTimeSec,
+                quality = quality
+            )
+        }
+    }
 
-    val alertDotColor = when (radarModel.alertLevel) {
+    val alertDotColor = when (alertLevel) {
         2 -> RadarStormRed
         1 -> RadarModYellow
         else -> if (weather.wetness > 0.1f) RadarLightGreen else AccentCyan.copy(alpha = 0.55f)
@@ -102,8 +112,8 @@ fun WeatherRadarWidget(
                 .clip(RoundedCornerShape(10.dp))
                 .background(PanelGlass)
                 .border(
-                    width = if (radarModel.alertLevel > 0) 1.25.dp else 0.75.dp,
-                    color = if (radarModel.alertLevel > 0) alertDotColor else HairlineBorder,
+                    width = if (alertLevel > 0) 1.25.dp else 0.75.dp,
+                    color = if (alertLevel > 0) alertDotColor else HairlineBorder,
                     shape = RoundedCornerShape(10.dp)
                 )
                 .clickable(onClick = onToggleExpanded)
@@ -114,7 +124,7 @@ fun WeatherRadarWidget(
             Icon(
                 imageVector = Icons.Filled.Radar,
                 contentDescription = null,
-                tint = if (radarModel.alertLevel > 0) alertDotColor else AccentCyan,
+                tint = if (alertLevel > 0) alertDotColor else AccentCyan,
                 modifier = Modifier.size(16.dp)
             )
             Text(
@@ -152,7 +162,7 @@ fun WeatherRadarWidget(
         WeatherCondition.HEAVY_RAIN -> "HEAVY"
         WeatherCondition.LIGHT_RAIN -> "SHOWER"
         WeatherCondition.DRYING -> "DRYING"
-        WeatherCondition.DRY -> if (radarModel.alertLevel == 1) "INCOMING" else "CLEAR"
+        WeatherCondition.DRY -> if (alertLevel == 1) "INCOMING" else "CLEAR"
     }
 
     Column(
@@ -162,8 +172,8 @@ fun WeatherRadarWidget(
             .clip(RoundedCornerShape(12.dp))
             .background(PanelGlass)
             .border(
-                width = if (radarModel.alertLevel == 2) 1.25.dp else 0.75.dp,
-                color = if (radarModel.alertLevel == 2) RadarStormRed.copy(alpha = 0.85f) else HairlineBorder,
+                width = if (alertLevel == 2) 1.25.dp else 0.75.dp,
+                color = if (alertLevel == 2) RadarStormRed.copy(alpha = 0.85f) else HairlineBorder,
                 shape = RoundedCornerShape(12.dp)
             )
             .clickable(onClick = onToggleExpanded)

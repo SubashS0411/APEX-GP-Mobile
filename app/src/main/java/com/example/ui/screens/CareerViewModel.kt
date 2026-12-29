@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,7 +50,7 @@ import java.io.File
 
 class CareerViewModel(application: Application) : AndroidViewModel(application) {
     private val db = CareerDatabase.getInstance(application)
-    private val repo = CareerRepository(db.careerDao())
+    private val repo = CareerRepository(db)
     private val settingsStore = SettingsStore(application)
     private val audio = Audio()
     private val haptics = Haptics(application)
@@ -97,10 +98,12 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     val replayMode: StateFlow<Boolean> = _replayMode.asStateFlow()
 
     private var activeCircuitId: String = CircuitLibrary.byRound(1).id
+    private var activeCareerRound: Int = 1
     private var photoReturnScreen: AppScreen = AppScreen.RACING
     private var replayReturnScreen: AppScreen = AppScreen.RESULTS
     private var showroomReturnScreen: AppScreen = AppScreen.INTRO
-    private var manualQualityOverride: Boolean = false
+    @Volatile private var manualQualityOverride: Boolean = false
+    private var lastAppliedSettings: com.example.data.AppSettings? = null
 
     init {
         audio.start()
@@ -129,26 +132,16 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
         CarTextureAtlas.setCacheDir(texCacheDir)
         TrackTextureCache.setCacheDir(texCacheDir)
 
-        // Hydrate saved settings
+        // Hydrate saved settings first, then pre-warm textures for the effective tier
         viewModelScope.launch {
-            manualQualityOverride = settingsStore.hasSavedQuality()
-            settingsStore.settingsFlow.collect { s ->
-                if (manualQualityOverride) {
-                    engine.applyQuality(s.quality)
-                }
-                engine.applyTimeOfDay(s.timeOfDay)
-                engine.applyWeatherPreset(s.weatherPreset)
-                engine.applyAssistLevel(s.assistLevel)
-                engine.applyAutoThrottle(s.autoThrottle)
-                engine.setPerfOverlayVisible(s.showPerfOverlay)
-                engine.applyCustomLivery(s.customPrimaryArgb, s.customSecondaryArgb, s.customHelmetArgb)
-                engine.applyFpsLimit(s.fpsLimit)
-                engine.applyHandlingPreset(s.handlingPreset)
-                engine.applySteerControlMode(s.steerControlMode)
+            val savedHasQuality = settingsStore.hasSavedQuality()
+            if (savedHasQuality && !manualQualityOverride) {
+                manualQualityOverride = true
             }
-        }
-        // Async background worker pre-warming procedural textures with live progress (<5s target)
-        viewModelScope.launch {
+            val initialSettings = settingsStore.settingsFlow.first()
+            applySettingsDelta(initialSettings, prev = null)
+            lastAppliedSettings = initialSettings
+
             _loadingProgress.value = 0.12f
             val targetTier = engine.quality
             withContext(Dispatchers.Default) {
@@ -163,7 +156,41 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
             _loadingProgress.value = 1.0f
             delay(60)
             _screen.value = AppScreen.INTRO
+
+            settingsStore.settingsFlow.collect { s ->
+                applySettingsDelta(s, prev = lastAppliedSettings)
+                lastAppliedSettings = s
+            }
         }
+    }
+
+    private fun applySettingsDelta(s: com.example.data.AppSettings, prev: com.example.data.AppSettings?) {
+        if (manualQualityOverride && (prev == null || prev.quality != s.quality)) {
+            engine.applyQuality(s.quality)
+        }
+        if (prev == null || prev.timeOfDay != s.timeOfDay) engine.applyTimeOfDay(s.timeOfDay)
+        if (prev == null || prev.weatherPreset != s.weatherPreset) engine.applyWeatherPreset(s.weatherPreset)
+        if (prev == null || prev.assistLevel != s.assistLevel) engine.applyAssistLevel(s.assistLevel)
+        if (prev == null || prev.autoThrottle != s.autoThrottle) engine.applyAutoThrottle(s.autoThrottle)
+        if (prev == null || prev.showPerfOverlay != s.showPerfOverlay) engine.setPerfOverlayVisible(s.showPerfOverlay)
+        if (prev == null ||
+            prev.customPrimaryArgb != s.customPrimaryArgb ||
+            prev.customSecondaryArgb != s.customSecondaryArgb ||
+            prev.customHelmetArgb != s.customHelmetArgb
+        ) {
+            engine.applyCustomLivery(s.customPrimaryArgb, s.customSecondaryArgb, s.customHelmetArgb)
+        }
+        if (prev == null || prev.fpsLimit != s.fpsLimit) engine.applyFpsLimit(s.fpsLimit)
+        if (prev == null || prev.handlingPreset != s.handlingPreset) engine.applyHandlingPreset(s.handlingPreset)
+        if (prev == null || prev.steerControlMode != s.steerControlMode) engine.applySteerControlMode(s.steerControlMode)
+    }
+
+    fun pauseAudio() {
+        audio.pause()
+    }
+
+    fun resumeAudio() {
+        audio.resume()
     }
 
     fun refreshBatterySaver() {
@@ -186,22 +213,27 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     fun openNewCareer() { _screen.value = AppScreen.NEW_CAREER }
 
     fun openShowroom() {
+        engine.cancelBenchmark()
         showroomReturnScreen = if (_screen.value == AppScreen.CAREER_HUB) AppScreen.CAREER_HUB else AppScreen.INTRO
         _photoMode.value = false
         tiltSteering.stop()
+        audio.active = false
         engine.paused = true
         _screen.value = AppScreen.GARAGE_SHOWROOM
     }
 
     fun exitShowroom() {
+        engine.cancelBenchmark()
         engine.paused = false
         engine.demoMode = true
         _screen.value = showroomReturnScreen
     }
 
     fun openCareerHub() {
+        engine.cancelBenchmark()
         _photoMode.value = false
         tiltSteering.stop()
+        audio.active = false
         engine.demoMode = true
         engine.paused = false
         val p = profile.value
@@ -215,8 +247,10 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun returnToIntro() {
+        engine.cancelBenchmark()
         _photoMode.value = false
         tiltSteering.stop()
+        audio.active = false
         engine.demoMode = true
         engine.paused = false
         _screen.value = AppScreen.INTRO
@@ -241,10 +275,12 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun launchCareerRace(round: Int? = null) {
+        engine.cancelBenchmark()
         val p = profile.value ?: return
         val tList = teams.value
         if (tList.isEmpty()) return
         val targetRound = (round ?: p.currentRound).coerceIn(1, CareerLogic.SEASONS_ROUNDS)
+        activeCareerRound = targetRound
         val circuit = CircuitLibrary.byRound(targetRound)
         activeCircuitId = circuit.id
         _lastPayout.value = null
@@ -262,6 +298,7 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun launchQuickRace(circuitId: String = CircuitLibrary.byRound(1).id) {
+        engine.cancelBenchmark()
         val circuit = CircuitLibrary.byId(circuitId)
         activeCircuitId = circuit.id
         _lastPayout.value = null
@@ -279,10 +316,11 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun restartCurrentRace() {
+        engine.cancelBenchmark()
         _photoMode.value = false
         engine.replay.stopPlayback()
         _replayMode.value = false
-        if (engine.isCareerRace) launchCareerRace(profile.value?.currentRound)
+        if (engine.isCareerRace) launchCareerRace(activeCareerRound)
         else launchQuickRace(activeCircuitId)
     }
 
@@ -290,6 +328,7 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
         if (_screen.value == AppScreen.RACING) {
             _photoMode.value = false
             engine.paused = true
+            audio.active = false
             tiltSteering.stop()
             _screen.value = AppScreen.PAUSED
         }
@@ -308,6 +347,7 @@ class CareerViewModel(application: Application) : AndroidViewModel(application) 
         if (_screen.value == AppScreen.RACING || _screen.value == AppScreen.PAUSED) {
             photoReturnScreen = _screen.value
             engine.paused = true
+            audio.active = false
             tiltSteering.stop()
             _photoMode.value = true
         }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -56,8 +57,10 @@ import com.example.ui.screens.LoadingScreen
 import com.example.ui.screens.NewCareerScreen
 import com.example.ui.screens.PauseMenu
 import com.example.ui.screens.ResultsScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -83,7 +86,7 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     val renderer = remember { TrackRenderer() }
     val view = LocalView.current
     val density = LocalDensity.current.density
-    vm.engine.perfMonitor.pixelRatio = density
+    SideEffect { vm.engine.perfMonitor.pixelRatio = density }
     val uiScope = rememberCoroutineScope()
     var frameNanos by remember { mutableLongStateOf(0L) }
     var steerLeftHeld by remember { mutableLongStateOf(0L) }
@@ -97,37 +100,43 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
         onDispose { renderer.dispose() }
     }
 
-    // 60 fps simulation & Canvas frame pump decoupled from Compose HUD state (12 Hz), honoring 30/60 FPS caps
+    // 60 fps simulation & Canvas frame pump decoupled from Compose HUD state (10 Hz), honoring 30/60 FPS caps across 60/90/120 Hz panels
     LaunchedEffect(vm.engine) {
-        var lastNs = 0L
+        var lastVsyncNs = 0L
+        var lastEmitNs = 0L
+        var paceAccumNs = 0L
         while (true) {
             withFrameNanos { ns ->
+                val vsyncDtNs = if (lastVsyncNs == 0L) 16_666_667L else (ns - lastVsyncNs).coerceAtLeast(1_000_000L)
+                lastVsyncNs = ns
                 val cap = vm.engine.perfMonitor.effectiveFpsCap
-                val minFrameNs = when {
-                    cap == 30 -> 31_000_000L
-                    cap == 60 -> 12_000_000L // Prevent 90/120 Hz phones from double-rendering
-                    else -> 0L
+                if (cap == 30 || cap == 60) {
+                    val targetNs = if (cap == 30) 33_333_333L else 16_666_667L
+                    paceAccumNs += vsyncDtNs
+                    if (lastEmitNs != 0L && paceAccumNs < targetNs - 1_500_000L) {
+                        return@withFrameNanos
+                    }
+                    paceAccumNs = (paceAccumNs - targetNs).coerceIn(0L, targetNs)
+                } else {
+                    paceAccumNs = 0L
                 }
-                if (minFrameNs > 0L && lastNs != 0L && (ns - lastNs) < minFrameNs) {
-                    return@withFrameNanos
-                }
-                val dt = if (lastNs == 0L) 1f / 60f else ((ns - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                lastNs = ns
+                val rawDt = if (lastEmitNs == 0L) 1f / 60f else ((ns - lastEmitNs) / 1_000_000_000f).coerceIn(0.001f, 0.25f)
+                lastEmitNs = ns
                 vm.engine.tiltSteer = vm.tiltSteering.steerValue
-                vm.engine.frameStep(dt)
+                vm.engine.frameStep(rawDt)
                 frameNanos = ns
             }
         }
     }
 
-    // Lifecycle & OS trimMemory hygiene (native context-loss / low-memory recovery)
+    // Lifecycle & OS trimMemory hygiene (avoid evicting active Showroom bitmaps on UI_HIDDEN)
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, renderer) {
         val trimCallback = object : ComponentCallbacks2 {
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
             override fun onLowMemory() { renderer.recoverFromTrim() }
             override fun onTrimMemory(level: Int) {
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
                     renderer.recoverFromTrim()
                 }
             }
@@ -138,11 +147,14 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
                     vm.tiltSteering.stop()
+                    vm.pauseAudio()
+                    if (vm.replayMode.value) vm.engine.replay.playbackPaused = true
                     if (vm.screen.value == AppScreen.RACING) vm.pauseRace()
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    vm.resumeAudio()
                     vm.refreshBatterySaver()
-                    if (vm.screen.value == AppScreen.RACING && vm.engine.tiltEnabled) {
+                    if (vm.screen.value == AppScreen.RACING && vm.engine.tiltEnabled && !vm.photoMode.value) {
                         vm.tiltSteering.start()
                     }
                 }
@@ -170,8 +182,9 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 } else false
             }
     ) {
-        // Live 3D-projected procedural track isolated in its own composable so frameNanos never recomposes AppRoot/HUD
-        if (screen != AppScreen.GARAGE_SHOWROOM) {
+        // Live 3D-projected procedural track isolated in its own composable so frameNanos never recomposes AppRoot/HUD.
+        // Skip during LOADING so UI thread never races Dispatchers.Default texture pre-warming.
+        if (screen != AppScreen.GARAGE_SHOWROOM && screen != AppScreen.LOADING) {
             val leaderCode = hud.leaderboard.firstOrNull()?.code ?: "---"
             LiveTrackCanvas(
                 renderer = renderer,
@@ -209,7 +222,7 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 onExit = { vm.exitPhotoMode() },
                 saveStatus = photoSaveStatus,
                 onSaveSnapshot = {
-                    captureSnapshotToGallery(view.context, view) { msg ->
+                    captureSnapshotToGallery(view.context, view, uiScope) { msg ->
                         photoSaveStatus = msg
                         uiScope.launch {
                             delay(2200)
@@ -364,7 +377,7 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 fastestLapHolderId = hud.fastestLapHolderId,
                 isCareerRace = hud.isCareerRace,
                 payout = lastPayout,
-                onRaceAgain = { vm.restartCurrentRace() },
+                onRaceAgain = if (hud.isCareerRace) null else { { vm.restartCurrentRace() } },
                 onContinueToPaddock = {
                     if (hud.isCareerRace) vm.openCareerHub() else vm.returnToIntro()
                 },
@@ -484,7 +497,12 @@ private fun findActivity(context: Context): Activity? {
 /**
  * Zero-permission Play-compliant snapshot capture into Pictures/ApexGP via MediaStore (API 29+).
  */
-private fun captureSnapshotToGallery(context: Context, view: android.view.View, onResult: (String) -> Unit) {
+private fun captureSnapshotToGallery(
+    context: Context,
+    view: android.view.View,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onResult: (String) -> Unit
+) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
         onResult("API 29+ REQUIRED")
         return
@@ -495,33 +513,51 @@ private fun captureSnapshotToGallery(context: Context, view: android.view.View, 
         onResult("SAVE UNAVAILABLE")
         return
     }
+    val appContext = context.applicationContext
     val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
     try {
         PixelCopy.request(
             window,
             bitmap,
             { copyResult ->
-                if (copyResult == PixelCopy.SUCCESS) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, "apex_gp_${System.currentTimeMillis()}.jpg")
-                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ApexGP")
-                    }
-                    val resolver = context.contentResolver
-                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    if (uri != null) {
-                        var saved = false
-                        resolver.openOutputStream(uri)?.use { out ->
-                            saved = bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                        }
-                        onResult(if (saved) "SAVED TO GALLERY" else "SAVE FAILED")
-                    } else {
-                        onResult("SAVE FAILED")
-                    }
-                } else {
+                if (copyResult != PixelCopy.SUCCESS) {
+                    bitmap.recycle()
                     onResult("CAPTURE FAILED")
+                    return@request
                 }
-                bitmap.recycle()
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        var uri: android.net.Uri? = null
+                        val resolver = appContext.contentResolver
+                        try {
+                            val values = ContentValues().apply {
+                                put(MediaStore.Images.Media.DISPLAY_NAME, "apex_gp_${System.currentTimeMillis()}.jpg")
+                                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ApexGP")
+                                put(MediaStore.Images.Media.IS_PENDING, 1)
+                            }
+                            uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            if (uri == null) return@withContext false
+                            val ok = resolver.openOutputStream(uri)?.use { out ->
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                            } ?: false
+                            if (ok) {
+                                values.clear()
+                                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                                resolver.update(uri, values, null, null)
+                            } else {
+                                resolver.delete(uri, null, null)
+                            }
+                            ok
+                        } catch (_: Exception) {
+                            uri?.let { runCatching { resolver.delete(it, null, null) } }
+                            false
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                    onResult(if (saved) "SAVED TO GALLERY" else "SAVE FAILED")
+                }
             },
             Handler(Looper.getMainLooper())
         )

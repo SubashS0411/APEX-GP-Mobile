@@ -30,22 +30,28 @@ object TrackTextureCache {
         "VOLTIX"
     )
 
-    private var cacheDir: File? = null
+    @Volatile private var cacheDir: File? = null
+    private val lock = Any()
     private var qualityScale: Float = 1.0f
     private var activeScaleTag: String = "h"
-    private val billboardBitmaps = HashMap<Int, Bitmap>(6)
-    private val billboardImageBitmaps = HashMap<Int, ImageBitmap>(6)
+    private const val MAX_BILLBOARD_CACHE = 24
+    private val billboardBitmaps = object : LinkedHashMap<String, Bitmap>(MAX_BILLBOARD_CACHE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > MAX_BILLBOARD_CACHE
+    }
+    private val billboardImageBitmaps = object : LinkedHashMap<String, ImageBitmap>(MAX_BILLBOARD_CACHE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean = size > MAX_BILLBOARD_CACHE
+    }
     private var ledBannerBitmap: Bitmap? = null
     private var ledBannerImageBitmap: ImageBitmap? = null
 
     val textureCount: Int
-        get() = billboardBitmaps.size + (if (ledBannerBitmap != null) 1 else 0)
+        get() = synchronized(lock) { billboardBitmaps.size + (if (ledBannerBitmap != null) 1 else 0) }
 
     fun setCacheDir(dir: File?) {
         cacheDir = dir?.apply { if (!exists()) mkdirs() }
     }
 
-    fun applyQuality(quality: GraphicsQuality) {
+    fun applyQuality(quality: GraphicsQuality) = synchronized(lock) {
         val targetScale = when (quality) {
             GraphicsQuality.LOW -> 0.50f
             GraphicsQuality.MEDIUM -> 0.75f
@@ -59,7 +65,7 @@ object TrackTextureCache {
         if (targetScale != qualityScale) {
             qualityScale = targetScale
             activeScaleTag = tag
-            dispose()
+            disposeLocked()
         }
     }
 
@@ -77,13 +83,13 @@ object TrackTextureCache {
     }
 
     val memoryBytes: Long
-        get() {
+        get() = synchronized(lock) {
             var total = 0L
             for (bmp in billboardBitmaps.values) {
                 if (!bmp.isRecycled) total += bmp.byteCount.toLong()
             }
             ledBannerBitmap?.let { if (!it.isRecycled) total += it.byteCount.toLong() }
-            return total
+            total
         }
 
     fun sponsorName(index: Int): String {
@@ -91,17 +97,22 @@ object TrackTextureCache {
         return fictionalSponsors[safeIdx]
     }
 
-    fun getBillboardBitmap(index: Int, accentArgb: Long): Bitmap? {
-        val key = (((index % fictionalSponsors.size) + fictionalSponsors.size) % fictionalSponsors.size)
-        billboardBitmaps[key]?.let { if (!it.isRecycled) return it }
-        return try {
+    fun getBillboardBitmap(index: Int, accentArgb: Long): Bitmap? = synchronized(lock) {
+        val idx = (((index % fictionalSponsors.size) + fictionalSponsors.size) % fictionalSponsors.size)
+        val key = "$idx:${accentArgb.toString(16)}:$activeScaleTag"
+        billboardBitmaps[key]?.let { if (!it.isRecycled) return@synchronized it }
+        try {
             val w = (512 * qualityScale).toInt().coerceAtLeast(128)
             val h = (128 * qualityScale).toInt().coerceAtLeast(32)
-            val file = cacheDir?.let { File(it, "billboard_${key}_$activeScaleTag.png") }
-            val cached = if (file != null && file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+            val file = cacheDir?.let { File(it, "billboard_${idx}_${accentArgb.toString(16)}_$activeScaleTag.png") }
+            val cached = if (file != null && file.exists()) {
+                BitmapFactory.decodeFile(file.absolutePath).also {
+                    if (it == null) runCatching { file.delete() }
+                }
+            } else null
             if (cached != null) {
                 billboardBitmaps[key] = cached
-                return cached
+                return@synchronized cached
             }
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
@@ -122,7 +133,7 @@ object TrackTextureCache {
                 textSize = 54f * qualityScale
                 textAlign = Paint.Align.CENTER
             }
-            c.drawText(sponsorName(key), w * 0.5f, h * 0.68f, txt)
+            c.drawText(sponsorName(idx), w * 0.5f, h * 0.68f, txt)
             if (file != null) saveBitmapQuietly(bmp, file)
             billboardBitmaps[key] = bmp
             billboardImageBitmaps[key] = bmp.asImageBitmap()
@@ -132,23 +143,28 @@ object TrackTextureCache {
         }
     }
 
-    fun getBillboardImageBitmap(index: Int, accentArgb: Long): ImageBitmap? {
-        val key = (((index % fictionalSponsors.size) + fictionalSponsors.size) % fictionalSponsors.size)
-        billboardImageBitmaps[key]?.let { return it }
-        val bmp = getBillboardBitmap(index, accentArgb) ?: return null
-        return billboardImageBitmaps.getOrPut(key) { bmp.asImageBitmap() }
+    fun getBillboardImageBitmap(index: Int, accentArgb: Long): ImageBitmap? = synchronized(lock) {
+        val idx = (((index % fictionalSponsors.size) + fictionalSponsors.size) % fictionalSponsors.size)
+        val key = "$idx:${accentArgb.toString(16)}:$activeScaleTag"
+        billboardImageBitmaps[key]?.let { return@synchronized it }
+        val bmp = getBillboardBitmap(index, accentArgb) ?: return@synchronized null
+        billboardImageBitmaps.getOrPut(key) { bmp.asImageBitmap() }
     }
 
-    fun getLedBannerBitmap(): Bitmap? {
-        ledBannerBitmap?.let { if (!it.isRecycled) return it }
-        return try {
+    fun getLedBannerBitmap(): Bitmap? = synchronized(lock) {
+        ledBannerBitmap?.let { if (!it.isRecycled) return@synchronized it }
+        try {
             val w = (512 * qualityScale).toInt().coerceAtLeast(128)
             val h = (96 * qualityScale).toInt().coerceAtLeast(24)
             val file = cacheDir?.let { File(it, "led_banner_$activeScaleTag.png") }
-            val cached = if (file != null && file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+            val cached = if (file != null && file.exists()) {
+                BitmapFactory.decodeFile(file.absolutePath).also {
+                    if (it == null) runCatching { file.delete() }
+                }
+            } else null
             if (cached != null) {
                 ledBannerBitmap = cached
-                return cached
+                return@synchronized cached
             }
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
@@ -173,29 +189,34 @@ object TrackTextureCache {
         }
     }
 
-    fun getLedBannerImageBitmap(): ImageBitmap? {
-        ledBannerImageBitmap?.let { return it }
-        val bmp = getLedBannerBitmap() ?: return null
-        return bmp.asImageBitmap().also { ledBannerImageBitmap = it }
+    fun getLedBannerImageBitmap(): ImageBitmap? = synchronized(lock) {
+        ledBannerImageBitmap?.let { return@synchronized it }
+        val bmp = getLedBannerBitmap() ?: return@synchronized null
+        bmp.asImageBitmap().also { ledBannerImageBitmap = it }
     }
 
     private fun saveBitmapQuietly(bmp: Bitmap, file: File) {
         try {
-            FileOutputStream(file).use { out ->
+            val tmp = File(file.parentFile, "${file.name}.${System.nanoTime()}.tmp")
+            FileOutputStream(tmp).use { out ->
                 bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
             }
         } catch (_: Throwable) {
             // Opportunistic disk cache
         }
     }
 
-    fun dispose() {
-        for (bmp in billboardBitmaps.values) {
-            if (!bmp.isRecycled) bmp.recycle()
-        }
+    fun dispose() = synchronized(lock) {
+        disposeLocked()
+    }
+
+    private fun disposeLocked() {
         billboardBitmaps.clear()
         billboardImageBitmaps.clear()
-        ledBannerBitmap?.let { if (!it.isRecycled) it.recycle() }
         ledBannerBitmap = null
         ledBannerImageBitmap = null
     }

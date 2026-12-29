@@ -3,6 +3,10 @@ package com.example.game.effects
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -12,21 +16,23 @@ import kotlin.math.sin
  * open-wheel harmonics, tyre screech, boost whoosh, collision thud, and countdown beeps.
  */
 class Audio {
+    private data class OneShot(val timer: Float, val gain: Float, val freq: Float = 0f, val upshift: Boolean = false)
+
     @Volatile var muted = false
     @Volatile var active = false
+    @Volatile private var paused = false
     @Volatile private var rpmNorm = 0f
     @Volatile private var throttle = 0f
     @Volatile private var speedNorm = 0f
     @Volatile private var drift = 0f
     @Volatile private var boosting = false
     @Volatile private var running = false
-    @Volatile private var impactTimer = 0f
-    @Volatile private var impactGain = 0f
-    @Volatile private var beepTimer = 0f
-    @Volatile private var beepFreq = 440f
-    @Volatile private var backfireTimer = 0f
-    @Volatile private var backfireGain = 0f
-    @Volatile private var backfireUpshift = false
+
+    private val pendingImpact = AtomicReference<OneShot?>(null)
+    private val pendingBeep = AtomicReference<OneShot?>(null)
+    private val pendingBackfire = AtomicReference<OneShot?>(null)
+    private val pauseLock = ReentrantLock()
+    private val pauseCondition = pauseLock.newCondition()
 
     private var thread: Thread? = null
     private var track: AudioTrack? = null
@@ -34,6 +40,7 @@ class Audio {
     fun start() {
         if (running) return
         running = true
+        paused = false
         val sr = 22050
         val minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(2048)
         val at = try {
@@ -51,9 +58,37 @@ class Audio {
             val buf = ShortArray(512)
             var p1 = 0.0; var p2 = 0.0; var pw = 0.0; var pb = 0.0
             var lfsr = 0xACE1; var prevN = 0f
+            var impactTimer = 0f; var impactGain = 0f
+            var beepTimer = 0f; var beepFreq = 440f
+            var backfireTimer = 0f; var backfireGain = 0f; var backfireUpshift = false
             val dt = 1f / sr; val twoPi = 2.0 * PI
+
             while (running) {
+                if (paused) {
+                    impactTimer = 0f; beepTimer = 0f; backfireTimer = 0f
+                    pendingImpact.set(null); pendingBeep.set(null); pendingBackfire.set(null)
+                                pauseLock.withLock {
+                        while (running && paused) {
+                            try { pauseCondition.await(250, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { break }
+                        }
+                    }
+                    continue
+                }
+
+                pendingBeep.getAndSet(null)?.let {
+                    beepFreq = it.freq; beepTimer = it.timer
+                }
+                pendingImpact.getAndSet(null)?.let {
+                    impactGain = it.gain; impactTimer = it.timer
+                }
+                pendingBackfire.getAndSet(null)?.let {
+                    backfireGain = it.gain; backfireTimer = it.timer; backfireUpshift = it.upshift
+                }
+
                 if (muted || !active) {
+                    // Clear stale collision/backfire bursts so resuming doesn't replay old hits
+                    impactTimer = 0f; backfireTimer = 0f
+                    if (muted) beepTimer = 0f
                     for (i in buf.indices) {
                         var s = 0f
                         if (!muted && beepTimer > 0f) {
@@ -66,6 +101,7 @@ class Audio {
                     try { at.write(buf, 0, buf.size) } catch (_: Throwable) { break }
                     continue
                 }
+
                 val baseF = 115.0 + rpmNorm * 430.0 + (if (boosting) 55.0 else 0.0)
                 val whineF = 720.0 + speedNorm * 1150.0 + (if (boosting) 680.0 else 0.0)
                 val vol = 0.09f + throttle * 0.14f + rpmNorm * 0.08f
@@ -108,24 +144,48 @@ class Audio {
         }, "ApexGpAudio").apply { isDaemon = true; start() }
     }
 
+    fun pause() {
+        paused = true
+        try { track?.pause(); track?.flush() } catch (_: Throwable) {}
+    }
+
+    fun resume() {
+        if (!running) return
+        paused = false
+        try { track?.play() } catch (_: Throwable) {}
+        pauseLock.withLock { pauseCondition.signalAll() }
+    }
+
     fun update(rpmFraction: Float, throttle: Float, speedNorm: Float, drift: Float, boosting: Boolean) {
         this.rpmNorm = rpmFraction; this.throttle = throttle; this.speedNorm = speedNorm
         this.drift = drift; this.boosting = boosting
     }
 
-    fun playImpact(intensity: Float) { impactGain = intensity.coerceIn(0.15f, 1f); impactTimer = 0.22f }
-    fun playBackfire(intensity: Float, isUpshift: Boolean) {
-        backfireUpshift = isUpshift
-        backfireGain = (if (isUpshift) 0.18f else 0.32f) * intensity.coerceIn(0.4f, 1.3f)
-        backfireTimer = if (isUpshift) 0.065f else 0.135f
+    fun playImpact(intensity: Float) {
+        pendingImpact.set(OneShot(timer = 0.22f, gain = intensity.coerceIn(0.15f, 1f)))
     }
-    fun playLightBeep() { beepFreq = 440f; beepTimer = 0.15f }
-    fun playGoBeep() { beepFreq = 880f; beepTimer = 0.32f }
+
+    fun playBackfire(intensity: Float, isUpshift: Boolean) {
+        val gain = (if (isUpshift) 0.18f else 0.32f) * intensity.coerceIn(0.4f, 1.3f)
+        val timer = if (isUpshift) 0.065f else 0.135f
+        pendingBackfire.set(OneShot(timer = timer, gain = gain, upshift = isUpshift))
+    }
+
+    fun playLightBeep() { pendingBeep.set(OneShot(timer = 0.15f, gain = 0.22f, freq = 440f)) }
+    fun playGoBeep() { pendingBeep.set(OneShot(timer = 0.32f, gain = 0.22f, freq = 880f)) }
 
     fun release() {
         running = false
-        try { thread?.join(200) } catch (_: InterruptedException) {}
-        try { track?.stop(); track?.release() } catch (_: Throwable) {}
+        paused = false
+        val at = track
+        try { at?.pause(); at?.flush(); at?.stop() } catch (_: Throwable) {}
+        pauseLock.withLock { pauseCondition.signalAll() }
+        val t = thread
+        t?.interrupt()
+        try { t?.join(500) } catch (_: InterruptedException) {}
+        if (t == null || !t.isAlive) {
+            try { at?.release() } catch (_: Throwable) {}
+        }
         thread = null; track = null
     }
 }

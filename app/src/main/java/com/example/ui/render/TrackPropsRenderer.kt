@@ -98,7 +98,8 @@ object TrackPropsRenderer {
             val s = proj.outScale
             val px = proj.outX
             val py = proj.outY
-            if (px < -320f || px > proj.halfW * 2f + 320f) continue
+            val cullMargin = if (p.kind == SceneryKind.BRIDGE || p.kind == SceneryKind.GANTRY) 520f else 320f
+            if (px < -cullMargin || px > proj.halfW * 2f + cullMargin) continue
 
             val fogAmt = SkyEnvironmentCache.expFogFactor(proj.outCamZ, fogDensity)
             drawSingleProp(scope, p, px, py, s, atm, sponsors, quality, phase, lights, timeSec, leaderLabel, lapLabel, statsOut, fogAmt)

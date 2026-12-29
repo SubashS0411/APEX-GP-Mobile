@@ -15,13 +15,13 @@ class Vehicle(
     val name: String,
     val teamId: String,
     val number: Int,
-    val colorArgb: Long,
-    val accentArgb: Long,
+    var colorArgb: Long,
+    var accentArgb: Long,
     val isPlayer: Boolean,
     val baseAiPace: Float = 1f,
     val upgrades: UpgradeModifiers = UpgradeModifiers(),
     val aiLaneSeed: Float = 0f,
-    val helmetColorArgb: Long = 0L
+    var helmetColorArgb: Long = 0L
 ) {
     // Transform & velocity
     var x = 0f; var y = 0f; var z = 0f; var heading = 0f
@@ -89,6 +89,7 @@ class Vehicle(
     var pitState = com.example.game.PitState.ON_TRACK
     var pitTimerSec = 0f
     var pitTargetCompound = com.example.game.TyreCompound.SLICK
+    var pitCompoundManuallySelected = false
     var pitStopsCompleted = 0
 
     // AI recovery, avoidance & pit strategy

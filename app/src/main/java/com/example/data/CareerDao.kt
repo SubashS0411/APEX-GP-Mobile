@@ -63,6 +63,9 @@ interface CareerDao {
     @Query("SELECT * FROM race_results ORDER BY season DESC, round DESC")
     suspend fun getResults(): List<RaceResultEntity>
 
+    @Query("SELECT COUNT(*) FROM race_results WHERE season = :season AND round = :round")
+    suspend fun countResultsForRound(season: Int, round: Int): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertResult(result: RaceResultEntity)
 

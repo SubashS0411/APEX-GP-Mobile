@@ -8,6 +8,8 @@ import com.example.game.track.CircuitLibrary
 import com.example.game.track.TrackGenerator
 import com.example.game.vehicle.Vehicle
 import com.example.game.vehicle.VehiclePhysics
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import kotlin.math.PI
@@ -338,5 +340,26 @@ class PhysicsBenchmarkTest {
         outFile.parentFile?.mkdirs()
         outFile.writeText(summary)
         println(summary)
+
+        // Concrete deterministic regression assertions (aligned with docs/physics-report.md Balanced targets)
+        assertTrue("0-100 km/h out of bounds: $t100 s", t100 in 2.0f..4.2f)
+        assertTrue("0-200 km/h out of bounds: $t200 s", t200 in 4.0f..8.5f)
+        assertTrue("0-300 km/h out of bounds: $t300 s", t300 in 9.0f..18.5f)
+        assertTrue("Top speed out of bounds: $topKmh km/h", topKmh in 310f..355f)
+        assertTrue("Brake 100->0 distance out of bounds: $bd100 m", bd100 in 14f..36f)
+        assertTrue("Brake 250->0 distance out of bounds: $bd250 m", bd250 in 60f..150f)
+        assertTrue("Cornering G @ 60 km/h out of bounds: $g60 g", g60 in 1.2f..3.0f)
+        assertTrue("Cornering G @ 120 km/h out of bounds: $g120 g", g120 in 1.5f..3.8f)
+        assertTrue("Cornering G @ 250 km/h out of bounds: $g250 g", g250 in 2.8f..5.5f)
+        assertFalse("Step steer @ 120 km/h produced NaN/Inf", ssNan120)
+        assertFalse("Step steer @ 250 km/h produced NaN/Inf", ssNan250)
+        assertTrue("Handbrake slide slip out of bounds: $hbMaxSlip deg", hbMaxSlip in 12f..46f)
+        assertTrue("Kerb strike speed loss too high: $kerbLossPct%", kerbLossPct < 10f)
+        assertTrue("Wall 30° @ 100 km/h tunneled or NaN", w30_100Ok)
+        assertTrue("Wall 30° @ 200 km/h tunneled or NaN", w30_200Ok)
+        assertTrue("Wall 90° @ 100 km/h tunneled or NaN", w90_100Ok)
+        assertTrue("Wall 90° @ 200 km/h tunneled or NaN", w90_200Ok)
+        assertTrue("Side contact should induce >= rear-tap yaw: side=$sideYawB rear=$rearYawB", sideYawB >= rearYawB)
+        assertTrue("Grass entry @ 150 km/h WOT should lose speed, got $grassAfter2sKmh km/h", grassAfter2sKmh < 150f)
     }
 }

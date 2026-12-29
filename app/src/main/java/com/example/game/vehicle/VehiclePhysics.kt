@@ -272,10 +272,10 @@ object VehiclePhysics {
         val fzRearTotal = (mass * GameConfig.GRAVITY * (1f - GameConfig.STATIC_FRONT_SPLIT) + fDownRear + dFzLong).coerceAtLeast(800f)
         val dFzLatF = dFzLat * 0.46f
         val dFzLatR = dFzLat * 0.54f
-        wLoads[0] = (fzFrontTotal * 0.5f - dFzLatF).coerceAtLeast(250f) // FL
-        wLoads[1] = (fzFrontTotal * 0.5f + dFzLatF).coerceAtLeast(250f) // FR
-        wLoads[2] = (fzRearTotal * 0.5f - dFzLatR).coerceAtLeast(250f)  // RL
-        wLoads[3] = (fzRearTotal * 0.5f + dFzLatR).coerceAtLeast(250f)  // RR
+        wLoads[0] = (fzFrontTotal * 0.5f + dFzLatF).coerceAtLeast(250f) // FL (outside loaded on right turn)
+        wLoads[1] = (fzFrontTotal * 0.5f - dFzLatF).coerceAtLeast(250f) // FR
+        wLoads[2] = (fzRearTotal * 0.5f + dFzLatR).coerceAtLeast(250f)  // RL
+        wLoads[3] = (fzRearTotal * 0.5f - dFzLatR).coerceAtLeast(250f)  // RR
 
         // Drivetrain torque -> rear wheel drive force (+ ERS boost + engine braking + rev limiter)
         val rpmNorm = ((car.rpm - GameConfig.RPM_IDLE) / (GameConfig.RPM_MAX - GameConfig.RPM_IDLE)).coerceIn(0f, 1f)
@@ -286,22 +286,22 @@ object VehiclePhysics {
         if (car.throttleSmoothed < 0.08f && fwd > 3f) {
             engineTorque = -GameConfig.ENGINE_BRAKE_TORQUE_NM * (0.4f + rpmNorm * 0.6f)
         }
-        val driveForceRearTotal = if (fwd >= -0.5f) {
-            (engineTorque * GameConfig.GEAR_RATIOS[g - 1] * GameConfig.FINAL_DRIVE * GameConfig.DRIVETRAIN_EFF) / GameConfig.WHEEL_RADIUS_M
-        } else {
-            if (tgtThr > 0.05f) GameConfig.MAX_BRAKE_TORQUE_TOTAL_NM * 0.6f * tgtThr
-            else if (tgtBrk > 0.05f && fwd > -GameConfig.REVERSE_TOP_SPEED) -4200f * tgtBrk
-            else 0f
+        val reversing = tgtBrk > 0.05f && tgtThr < 0.1f && fwd <= 0.35f
+        val driveForceRearTotal = when {
+            reversing -> if (fwd > -GameConfig.REVERSE_TOP_SPEED) -4200f * tgtBrk else 0f
+            fwd >= -0.5f -> (engineTorque * GameConfig.GEAR_RATIOS[g - 1] * GameConfig.FINAL_DRIVE * GameConfig.DRIVETRAIN_EFF) / GameConfig.WHEEL_RADIUS_M
+            tgtThr > 0.05f -> (GameConfig.MAX_BRAKE_TORQUE_TOTAL_NM * 0.6f * tgtThr) / GameConfig.WHEEL_RADIUS_M
+            else -> 0f
         }
 
-        // Brakes (front/rear bias, ABS-style modulation on Easy, lock-up flag)
+        // Brakes (front/rear bias, ABS-style modulation on Easy, lock-up flag); unopposed when reversing
         val brakeForceTotal = GameConfig.MAX_BRAKE_TORQUE_TOTAL_NM * preset.brakeMult * tgtBrk / GameConfig.WHEEL_RADIUS_M
-        val brkSign = if (fwd >= 0f) -1f else 1f
-        val reqFxF = if (abs(fwd) > 0.3f && tgtBrk > 0.02f) brkSign * brakeForceTotal * GameConfig.BRAKE_FRONT_BIAS * 0.5f else 0f
-        val reqFxR = (if (fwd >= -0.5f) driveForceRearTotal * 0.5f else driveForceRearTotal * 0.5f) +
-            (if (abs(fwd) > 0.3f && tgtBrk > 0.02f) brkSign * brakeForceTotal * (1f - GameConfig.BRAKE_FRONT_BIAS) * 0.5f else 0f)
+        val applyBrake = !reversing && fwd > 0.3f && tgtBrk > 0.02f
+        val reqFxF = if (applyBrake) -brakeForceTotal * GameConfig.BRAKE_FRONT_BIAS * 0.5f else 0f
+        val reqFxR = (driveForceRearTotal * 0.5f) +
+            (if (applyBrake) -brakeForceTotal * (1f - GameConfig.BRAKE_FRONT_BIAS) * 0.5f else 0f)
 
-        // Reverse from standstill when holding brake cleanly
+        // Initial reverse kick from standstill when holding brake cleanly
         val reverseKick = if (abs(fwd) < 1.2f && tgtBrk > 0.35f && tgtThr < 0.1f) -3600f * tgtBrk else 0f
 
         // Per-wheel Simplified Pacejka tyres + combined-slip friction ellipse
@@ -491,7 +491,11 @@ object VehiclePhysics {
             car.z += car.vz * subDt
             val info = track.getTrackInfo(car.x, car.z, car.trackIndex)
             val sp = track.samples[info.index]
-            val rightLimit = if (PitLaneSystem.isInPitZone(info.t)) GameConfig.PIT_LANE_MAX_LAT else (GameConfig.BARRIER_HALF_WIDTH - GameConfig.CAR_HALF_WID * 0.92f)
+            val rightLimit = if (PitLaneSystem.isInPitZone(info.t)) {
+                GameConfig.PIT_LANE_MAX_LAT - GameConfig.CAR_HALF_WID * 0.92f
+            } else {
+                GameConfig.BARRIER_HALF_WIDTH - GameConfig.CAR_HALF_WID * 0.92f
+            }
             val leftLimit = GameConfig.BARRIER_HALF_WIDTH - GameConfig.CAR_HALF_WID * 0.92f
             val limit = if (info.lateralOffset > 0f) rightLimit else leftLimit
             if (abs(info.lateralOffset) > limit) {
@@ -625,7 +629,9 @@ object VehiclePhysics {
                 val rax = cx - a.x; val raz = cz - a.z
                 val rbx = cx - b.x; val rbz = cz - b.z
                 val normalDotA = abs(bestNx * axF + bestNz * azF)
-                val torqueScale = if (normalDotA > 0.82f) 0.14f else 0.72f
+                val normalDotB = abs(bestNx * bxF + bestNz * bzF)
+                val torqueScaleA = if (normalDotA > 0.82f) 0.14f else 0.72f
+                val torqueScaleB = if (normalDotB > 0.82f) 0.14f else 0.72f
                 val jn = -(1f + GameConfig.CAR_RESTITUTION) * vn / (invMass + invMass)
                 val impX = bestNx * jn
                 val impZ = bestNz * jn
@@ -640,9 +646,9 @@ object VehiclePhysics {
                 a.vx -= tx * jt * invMass; a.vz -= tz * jt * invMass
                 b.vx += tx * jt * invMass; b.vz += tz * jt * invMass
 
-                // Yaw torque r x J (2D cross product)
-                val tauA = (rax * (-impZ - tz * jt) - raz * (-impX - tx * jt)) * torqueScale
-                val tauB = (rbx * (impZ + tz * jt) - rbz * (impX + tx * jt)) * torqueScale
+                // Yaw torque r x J in (+fwd=(sinH,cosH), +right=(cosH,-sinH), +yaw=right) frame: rz * Jx - rx * Jz
+                val tauA = (raz * (-impX - tx * jt) - rax * (-impZ - tz * jt)) * torqueScaleA
+                val tauB = (rbz * (impX + tx * jt) - rbx * (impZ + tz * jt)) * torqueScaleB
                 a.angularVel = (a.angularVel + tauA * invIzz).coerceIn(-4.5f, 4.5f)
                 b.angularVel = (b.angularVel + tauB * invIzz).coerceIn(-4.5f, 4.5f)
 

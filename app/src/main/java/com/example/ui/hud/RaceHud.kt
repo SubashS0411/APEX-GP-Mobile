@@ -124,7 +124,8 @@ fun RaceHud(
             .safeDrawingPadding()
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        val isWide = maxWidth >= 560.dp
+        val isWide = maxWidth >= 760.dp
+        val isExtraWide = maxWidth >= 900.dp
         var radarExpanded by remember { mutableStateOf(false) }
         var headerTapCount by remember { mutableIntStateOf(0) }
         var headerLastTapMs by remember { mutableLongStateOf(0L) }
@@ -266,7 +267,7 @@ fun RaceHud(
                 }
             }
 
-            if (isWide) {
+            if (isWide && (!radarExpanded || isExtraWide)) {
                 TrackMinimap(
                     track = track,
                     cars = cars,
@@ -953,6 +954,7 @@ private fun HoldControlButton(
     onPressChange: (Boolean) -> Unit
 ) {
     var pressed by remember { mutableStateOf(false) }
+    val latestPressChange by androidx.compose.runtime.rememberUpdatedState(onPressChange)
 
     Box(
         modifier = Modifier
@@ -969,17 +971,19 @@ private fun HoldControlButton(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     pressed = true
-                    onPressChange(true)
+                    latestPressChange(true)
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
-                            val stillDown = event.changes.any { it.id == down.id && it.pressed }
-                            if (!stillDown) break
+                            val ch = event.changes.firstOrNull { it.id == down.id }
+                            if (ch == null || !ch.pressed) break
+                            ch.consume()
                         }
                     } finally {
                         pressed = false
-                        onPressChange(false)
+                        latestPressChange(false)
                     }
                 }
             },

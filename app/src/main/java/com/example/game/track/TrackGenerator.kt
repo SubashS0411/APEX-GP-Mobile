@@ -154,11 +154,13 @@ class TrackGenerator(val definition: CircuitDefinition) {
             headings[i] = atan2(tx[i], tz[i])
         }
 
-        val ds = maxOf(1f, (8f / n) * totalLength)
         samples = Array(n) { i ->
             val p = (i - 4 + n) % n
             val q = (i + 4) % n
             val dh = wrapAngle(headings[q] - headings[p])
+            var dsActual = arc[q] - arc[p]
+            if (dsActual < 0f) dsActual += totalLength
+            val dsSafe = maxOf(0.5f, dsActual)
             TrackSample(
                 index = i,
                 t = i.toFloat() / n.toFloat(),
@@ -171,7 +173,7 @@ class TrackGenerator(val definition: CircuitDefinition) {
                 nx = tz[i],
                 nz = -tx[i],
                 heading = headings[i],
-                curvature = dh / ds
+                curvature = dh / dsSafe
             )
         }
         scenery = buildScenery()
@@ -275,7 +277,7 @@ class TrackGenerator(val definition: CircuitDefinition) {
                 }
                 // Tyre walls lining outside barrier of heavy braking zones
                 for (tOff in -8..10 step 4) {
-                    addProp(SceneryKind.TYRE_WALL, i + tOff, outerSide * (GameConfig.BARRIER_HALF_WIDTH - 0.65f), 1f, tOff and 1)
+                    addProp(SceneryKind.TYRE_WALL, i + tOff, outerSide * (GameConfig.BARRIER_HALF_WIDTH - 0.65f), 1f, ((tOff + 8) / 4) and 1)
                 }
                 // Hay bales tucked outside rural/technical corners
                 addProp(SceneryKind.HAY_BALE, i - 6, outerSide * (GameConfig.BARRIER_HALF_WIDTH + 2.4f), 1f, 0)
@@ -328,7 +330,7 @@ class TrackGenerator(val definition: CircuitDefinition) {
             val r3 = nextRand()
             val side = if (r1 > 0.5f) 1f else -1f
             val lat = side * (GameConfig.BARRIER_HALF_WIDTH + 7.2f + r2 * 26f)
-            val inPitSide = (sp.t >= 0.89f || sp.t <= 0.10f) && side > 0f
+            val inPitSide = (sp.t >= GameConfig.PIT_LANE_ENTRY_T || sp.t <= GameConfig.PIT_LANE_EXIT_T) && side > 0f
             if (!inPitSide) {
                 val treeKind = when {
                     r3 < 0.36f -> SceneryKind.TREE_PINE
@@ -350,8 +352,13 @@ class TrackGenerator(val definition: CircuitDefinition) {
 
     fun sampleAtS(s: Float): TrackSample {
         val wrapped = ((s % totalLength) + totalLength) % totalLength
-        val idx = ((wrapped / totalLength) * samples.size).toInt().coerceIn(0, samples.size - 1)
-        return samples[idx]
+        var lo = 0
+        var hi = samples.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) ushr 1
+            if (samples[mid].s <= wrapped) lo = mid else hi = mid - 1
+        }
+        return samples[lo]
     }
 
     fun getTrackInfo(x: Float, z: Float, hintIndex: Int = -1): TrackInfo {

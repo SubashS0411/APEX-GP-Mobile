@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -25,6 +27,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import com.example.game.GraphicsQuality
 import com.example.game.TimeOfDayPreset
 import com.example.ui.theme.AccentCyan
@@ -63,6 +68,7 @@ fun PhotoModeOverlay(
     onSaveSnapshot: () -> Unit = {}
 ) {
     BackHandler(onBack = onExit)
+    val latestOrbitDrag by rememberUpdatedState(onOrbitDrag)
 
     Box(
         modifier = Modifier
@@ -70,7 +76,7 @@ fun PhotoModeOverlay(
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
-                    onOrbitDrag(dragAmount.x, dragAmount.y)
+                    latestOrbitDrag(dragAmount.x, dragAmount.y)
                 }
             }
             .safeDrawingPadding()
@@ -93,7 +99,7 @@ fun PhotoModeOverlay(
                 style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
             )
             Text(
-                "%.1fm".format(distance),
+                String.format(Locale.US, "%.1fm", distance),
                 style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, fontSize = 9.sp)
             )
         }
@@ -126,6 +132,7 @@ fun PhotoModeOverlay(
                 .clip(RoundedCornerShape(14.dp))
                 .background(PanelGlass)
                 .border(0.75.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically

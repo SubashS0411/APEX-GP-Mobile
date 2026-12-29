@@ -30,7 +30,7 @@ abstract class CareerDatabase : RoomDatabase() {
                     CareerDatabase::class.java,
                     "apex_gp_career.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

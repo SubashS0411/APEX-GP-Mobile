@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -88,42 +89,18 @@ fun CareerHubScreen(
     var negotiatingContractId by remember { mutableStateOf<String?>(null) }
 
     val activeTeam = teams.firstOrNull { it.id == profile.activeTeamId } ?: teams.firstOrNull()
-    val activeContract = contracts.firstOrNull { it.id == "contract_${profile.activeTeamId}" }
+    val activeContract = contracts.firstOrNull { it.id == "contract_${profile.activeTeamId}" && it.status == "ACTIVE" }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.horizontalGradient(listOf(Color(0xE00E1116), Color(0xCC0E1116), Color(0xEC0E1116))))
             .safeDrawingPadding()
     ) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            // LEFT NAVIGATION RAIL (landscape ergonomic thumb zone)
-            Column(
-                modifier = Modifier
-                    .width(82.dp)
-                    .fillMaxHeight()
-                    .background(PanelGraphite)
-                    .border(0.75.dp, HairlineBorder)
-                    .padding(vertical = 6.dp, horizontal = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(onClick = onBackToIntro, modifier = Modifier.testTag("hub_back_btn")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Main menu", tint = TextPrimary)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    RailTabButton(Icons.Filled.EmojiEvents, "PADDOCK", activeTab == CareerTab.OVERVIEW, "tab_overview") { onSelectTab(CareerTab.OVERVIEW) }
-                    RailTabButton(Icons.Filled.CalendarMonth, "TRACKS", activeTab == CareerTab.CALENDAR, "tab_calendar") { onSelectTab(CareerTab.CALENDAR) }
-                    RailTabButton(Icons.Filled.Build, "R&D", activeTab == CareerTab.GARAGE, "tab_garage") { onSelectTab(CareerTab.GARAGE) }
-                    RailTabButton(Icons.Filled.Description, "DEALS", activeTab == CareerTab.CONTRACTS, "tab_contracts") { onSelectTab(CareerTab.CONTRACTS) }
-                }
-                IconButton(onClick = onOpenShowroom, modifier = Modifier.testTag("hub_showroom_btn")) {
-                    Icon(Icons.Filled.DirectionsCar, contentDescription = "Garage showroom", tint = AccentCyan)
-                }
-            }
+        val isCompact = maxWidth < 600.dp || maxWidth < maxHeight
 
-            // RIGHT WORKSPACE: Slim top telemetry bar + tab viewport
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+        val workspaceContent: @Composable (Modifier) -> Unit = { mod ->
+            Column(modifier = mod) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -132,19 +109,26 @@ fun CareerHubScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        if (isCompact) {
+                            IconButton(onClick = onBackToIntro, modifier = Modifier.testTag("hub_back_btn")) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Main menu", tint = TextPrimary)
+                            }
+                        }
                         Text(
-                            text = if (profile.offSeasonOpen) "SEASON ${profile.season} COMPLETE" else "SEASON ${profile.season} · ROUND ${profile.currentRound}/6",
+                            text = if (profile.offSeasonOpen) "S${profile.season} COMPLETE" else "S${profile.season} · R${profile.currentRound}/6",
                             style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan, fontWeight = FontWeight.Bold)
                         )
-                        Text(
-                            text = "${profile.driverCode} · ${activeTeam?.name ?: ""}",
-                            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary)
-                        )
+                        if (!isCompact) {
+                            Text(
+                                text = "${profile.driverCode} · ${activeTeam?.name ?: ""}",
+                                style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary)
+                            )
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MetricPill("$${profile.budget / 1000}K", "BUDGET", AccentCyan)
-                        MetricPill("${profile.rdPoints}", "R&D PTS", SignalGold)
+                        MetricPill("${profile.rdPoints}", "R&D", SignalGold)
                         MetricPill("${profile.reputation}", "REP", TextPrimary)
                     }
                 }
@@ -204,6 +188,57 @@ fun CareerHubScreen(
             }
         }
 
+        if (isCompact) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                workspaceContent(Modifier.weight(1f).fillMaxWidth())
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(PanelGraphite)
+                        .border(0.75.dp, HairlineBorder)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    RailTabButton(Icons.Filled.EmojiEvents, "PADDOCK", activeTab == CareerTab.OVERVIEW, "tab_overview", Modifier.weight(1f)) { onSelectTab(CareerTab.OVERVIEW) }
+                    RailTabButton(Icons.Filled.CalendarMonth, "TRACKS", activeTab == CareerTab.CALENDAR, "tab_calendar", Modifier.weight(1f)) { onSelectTab(CareerTab.CALENDAR) }
+                    RailTabButton(Icons.Filled.Build, "R&D", activeTab == CareerTab.GARAGE, "tab_garage", Modifier.weight(1f)) { onSelectTab(CareerTab.GARAGE) }
+                    RailTabButton(Icons.Filled.Description, "DEALS", activeTab == CareerTab.CONTRACTS, "tab_contracts", Modifier.weight(1f)) { onSelectTab(CareerTab.CONTRACTS) }
+                    IconButton(onClick = onOpenShowroom, modifier = Modifier.testTag("hub_showroom_btn")) {
+                        Icon(Icons.Filled.DirectionsCar, contentDescription = "Garage showroom", tint = AccentCyan)
+                    }
+                }
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize()) {
+                // LEFT NAVIGATION RAIL (landscape ergonomic thumb zone)
+                Column(
+                    modifier = Modifier
+                        .width(82.dp)
+                        .fillMaxHeight()
+                        .background(PanelGraphite)
+                        .border(0.75.dp, HairlineBorder)
+                        .padding(vertical = 6.dp, horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = onBackToIntro, modifier = Modifier.testTag("hub_back_btn")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Main menu", tint = TextPrimary)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        RailTabButton(Icons.Filled.EmojiEvents, "PADDOCK", activeTab == CareerTab.OVERVIEW, "tab_overview") { onSelectTab(CareerTab.OVERVIEW) }
+                        RailTabButton(Icons.Filled.CalendarMonth, "TRACKS", activeTab == CareerTab.CALENDAR, "tab_calendar") { onSelectTab(CareerTab.CALENDAR) }
+                        RailTabButton(Icons.Filled.Build, "R&D", activeTab == CareerTab.GARAGE, "tab_garage") { onSelectTab(CareerTab.GARAGE) }
+                        RailTabButton(Icons.Filled.Description, "DEALS", activeTab == CareerTab.CONTRACTS, "tab_contracts") { onSelectTab(CareerTab.CONTRACTS) }
+                    }
+                    IconButton(onClick = onOpenShowroom, modifier = Modifier.testTag("hub_showroom_btn")) {
+                        Icon(Icons.Filled.DirectionsCar, contentDescription = "Garage showroom", tint = AccentCyan)
+                    }
+                }
+                workspaceContent(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+
         val negContract = contracts.firstOrNull { it.id == negotiatingContractId }
         val negTeam = negContract?.let { c -> teams.firstOrNull { it.id == c.teamId } }
         if (negContract != null && negTeam != null) {
@@ -237,11 +272,11 @@ private fun RailTabButton(
     label: String,
     selected: Boolean,
     tag: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     onClick: () -> Unit
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .height(52.dp)
             .testTag(tag)
             .clip(RoundedCornerShape(10.dp))

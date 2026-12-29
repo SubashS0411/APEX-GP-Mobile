@@ -44,18 +44,24 @@ class AIDriver(private val track: TrackGenerator) {
             }
             cornerSpeeds[i] = vEst
         }
-        val segLen = track.totalLength / n
+        // Use actual arc-length per segment so non-uniform spline density does not distort braking zones
+        val segLens = FloatArray(n) { i ->
+            val j = (i + 1) % n
+            var ds = track.samples[j].s - track.samples[i].s
+            if (ds <= 0f) ds += track.totalLength
+            ds.coerceAtLeast(0.1f)
+        }
         repeat(3) {
             for (i in n - 1 downTo 0) {
                 val next = cornerSpeeds[(i + 1) % n]
-                val allowed = sqrt(next * next + 2f * GameConfig.AI_BRAKE_BUDGET * segLen)
+                val allowed = sqrt(next * next + 2f * GameConfig.AI_BRAKE_BUDGET * segLens[i])
                 if (allowed < cornerSpeeds[i]) cornerSpeeds[i] = allowed
             }
         }
         repeat(3) {
             for (i in 0 until n) {
                 val cur = cornerSpeeds[i]
-                val reach = sqrt(cur * cur + 2f * GameConfig.AI_ACCEL_BUDGET * segLen)
+                val reach = sqrt(cur * cur + 2f * GameConfig.AI_ACCEL_BUDGET * segLens[i])
                 val next = (i + 1) % n
                 if (reach < cornerSpeeds[next]) cornerSpeeds[next] = reach
             }
@@ -108,12 +114,16 @@ class AIDriver(private val track: TrackGenerator) {
             car.aiStuckTimer = 0f
         }
 
-        // Steer into pit lane corridor along straight when pitting
-        val enteringPit = (car.aiWantsPit && car.trackT >= GameConfig.PIT_LANE_ENTRY_T - 0.04f) ||
+        // Steer into pit lane corridor along straight once close to pit entry
+        val enteringPit = (car.aiWantsPit && car.trackT >= GameConfig.PIT_LANE_ENTRY_T - 0.01f) ||
             car.pitState == com.example.game.PitState.IN_LANE
         val lapWave = sin(car.lap * 1.7f + car.aiLaneSeed * 3.1f) * 1.6f
         var desiredLat = if (enteringPit) {
-            GameConfig.PIT_BOX_TARGET_LAT
+            if (car.trackT < GameConfig.PIT_LANE_ENTRY_T) {
+                GameConfig.ROAD_HALF_WIDTH - 1.5f
+            } else {
+                GameConfig.PIT_BOX_TARGET_LAT
+            }
         } else {
             (optimalOffset[car.trackIndex] + lapWave).coerceIn(-5.2f, 5.2f)
         }
@@ -137,8 +147,17 @@ class AIDriver(private val track: TrackGenerator) {
 
         val spdNorm = (car.speed / GameConfig.BASE_TOP_SPEED).coerceIn(0f, 1f)
         val lookM = GameConfig.AI_LOOKAHEAD_MIN + (GameConfig.AI_LOOKAHEAD_MAX - GameConfig.AI_LOOKAHEAD_MIN) * spdNorm
-        val segLen = track.totalLength / n
-        val lookIdx = (car.trackIndex + max(3, (lookM / segLen).toInt())) % n
+        var lookIdx = car.trackIndex
+        var walked = 0f
+        var steps = 0
+        while (walked < lookM && steps < 64) {
+            val nextIdx = (lookIdx + 1) % n
+            var ds = track.samples[nextIdx].s - track.samples[lookIdx].s
+            if (ds <= 0f) ds += track.totalLength
+            walked += ds.coerceAtLeast(0.1f)
+            lookIdx = nextIdx
+            steps++
+        }
         val tgt = track.samples[lookIdx]
         val tx = tgt.x + tgt.nx * car.aiBlendedLat
         val tz = tgt.z + tgt.nz * car.aiBlendedLat

@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,8 +22,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flag
@@ -54,6 +57,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import com.example.career.WeekendPayout
 import com.example.game.AssistLevel
 import com.example.game.CameraMode
@@ -104,23 +108,14 @@ fun PauseMenu(
     onStartBenchmark: () -> Unit = {}
 ) {
     BackHandler(onBack = onResume)
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize().background(Color(0xC20A0D12)).safeDrawingPadding().padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = 680.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(PanelGraphite)
-                .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
-                .padding(18.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // LEFT COLUMN: Graphics, Assists & Auto-Gas
-            Column(modifier = Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val isCompact = maxWidth < 600.dp || maxWidth < maxHeight
+
+        val leftSettings: @Composable (Modifier) -> Unit = { mod ->
+            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("PAUSED", style = MaterialTheme.typography.headlineLarge.copy(color = TextPrimary))
 
                 Text("GRAPHICS QUALITY", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, letterSpacing = 1.sp))
@@ -175,9 +170,10 @@ fun PauseMenu(
                     }
                 }
             }
+        }
 
-            // RIGHT COLUMN: Quick toggles & actions
-            Column(modifier = Modifier.weight(0.95f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val rightActions: @Composable (Modifier) -> Unit = { mod ->
+            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickTile("CAMERA", cameraMode.label, false, "pause_cam_btn", onCycleCamera, Modifier.weight(1f))
                     QuickTile("AUTO-GAS", if (autoThrottle) "ON" else "OFF", autoThrottle, "pause_auto_gas_btn", onToggleAutoThrottle, Modifier.weight(1f))
@@ -225,6 +221,38 @@ fun PauseMenu(
                 }
             }
         }
+
+        if (isCompact) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(PanelGraphite)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                leftSettings(Modifier.fillMaxWidth())
+                rightActions(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(PanelGraphite)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                leftSettings(Modifier.weight(1.1f).verticalScroll(rememberScrollState()))
+                rightActions(Modifier.weight(0.95f).verticalScroll(rememberScrollState()))
+            }
+        }
     }
 }
 
@@ -253,7 +281,7 @@ fun ResultsScreen(
     fastestLapHolderId: String,
     isCareerRace: Boolean,
     payout: WeekendPayout?,
-    onRaceAgain: () -> Unit,
+    onRaceAgain: (() -> Unit)?,
     onContinueToPaddock: () -> Unit,
     onWatchReplay: (() -> Unit)? = null
 ) {
@@ -299,7 +327,7 @@ fun ResultsScreen(
         label = "res_rep"
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xC60A0D12))
@@ -307,25 +335,15 @@ fun ResultsScreen(
             .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
+        val isCompact = maxWidth < 600.dp || maxWidth < maxHeight
         if (isPodium) {
             PodiumConfettiCanvas(
-                timeSec = confettiTime,
+                timeSecProvider = { confettiTime },
                 modifier = Modifier.fillMaxSize()
             )
         }
-        Row(
-            modifier = Modifier
-                .widthIn(max = 720.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(PanelGraphite)
-                .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // LEFT: Finish summary, payout, lap times & buttons
-            Column(modifier = Modifier.weight(0.95f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val summaryPane: @Composable (Modifier) -> Unit = { mod ->
+            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -394,10 +412,12 @@ fun ResultsScreen(
                             Text("REPLAY", color = AccentCyan, fontSize = 11.sp)
                         }
                     }
-                    OutlinedButton(onClick = onRaceAgain, modifier = Modifier.weight(1f).height(48.dp).testTag("race_again_btn")) {
-                        Icon(Icons.Filled.Replay, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("AGAIN", color = TextPrimary, fontSize = 11.sp)
+                    if (onRaceAgain != null) {
+                        OutlinedButton(onClick = onRaceAgain, modifier = Modifier.weight(1f).height(48.dp).testTag("race_again_btn")) {
+                            Icon(Icons.Filled.Replay, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("AGAIN", color = TextPrimary, fontSize = 11.sp)
+                        }
                     }
                     Button(
                         onClick = onContinueToPaddock,
@@ -408,9 +428,10 @@ fun ResultsScreen(
                     }
                 }
             }
+        }
 
-            // RIGHT: 4-car Classification with tyre compound & pit stops
-            Column(modifier = Modifier.weight(1.05f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val classificationPane: @Composable (Modifier) -> Unit = { mod ->
+            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("CLASSIFICATION", style = MaterialTheme.typography.labelSmall.copy(color = AccentCyan, letterSpacing = 1.sp))
                 for (row in leaderboard) {
                     val isFl = row.id == fastestLapHolderId
@@ -426,7 +447,6 @@ fun ResultsScreen(
                         Box(Modifier.size(width = 4.dp, height = 16.dp).background(Color(row.colorArgb)))
                         Spacer(Modifier.width(8.dp))
                         Text(row.name, style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary), modifier = Modifier.weight(1f))
-                        // Tyre compound dot + pit count
                         Box(
                             modifier = Modifier
                                 .size(9.dp)
@@ -450,22 +470,55 @@ fun ResultsScreen(
                             )
                         }
                         Text(
-                            if (row.position == 1 && row.finished) formatTime(row.totalTimeSec) else "+%.2fs".format(row.gapSeconds),
+                            if (row.position == 1 && row.finished) formatTime(row.totalTimeSec) else String.format(Locale.US, "+%.2fs", row.gapSeconds),
                             style = MaterialTheme.typography.labelMedium.copy(color = TextPrimary)
                         )
                     }
                 }
             }
         }
+
+        if (isCompact) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(PanelGraphite)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                summaryPane(Modifier.fillMaxWidth())
+                classificationPane(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(PanelGraphite)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                summaryPane(Modifier.weight(0.95f))
+                classificationPane(Modifier.weight(1.05f))
+            }
+        }
     }
 }
 
 @Composable
-private fun PodiumConfettiCanvas(timeSec: Float, modifier: Modifier = Modifier) {
+private fun PodiumConfettiCanvas(timeSecProvider: () -> Float, modifier: Modifier = Modifier) {
     val palette = remember {
         arrayOf(AccentCyan, SignalGold, RacingRed, Color.White, SignalGreen, FastestPurple)
     }
     Canvas(modifier = modifier) {
+        val timeSec = timeSecProvider()
         val w = size.width
         val h = size.height
         val count = 42
@@ -512,8 +565,8 @@ private fun PayoutPill(value: String, label: String, color: Color) {
 }
 
 fun formatTime(sec: Float): String {
-    if (sec <= 0f) return "--:--.--"
+    if (sec <= 0f || !sec.isFinite()) return "--:--.--"
     val m = (sec / 60f).toInt()
     val r = sec - m * 60f
-    return "%d:%05.2f".format(m, r)
+    return String.format(Locale.US, "%d:%05.2f", m, r)
 }
