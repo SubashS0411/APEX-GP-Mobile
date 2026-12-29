@@ -117,7 +117,7 @@ class EnvironmentPhysicsTest {
     @Test
     fun uphillSlopeSlowsAccelerationRelativeToDownhill() {
         // Pick circuit with real elevation hills (Alpine Ridge or circuit with largest slope)
-        val circuit = CircuitLibrary.all.maxByOrNull { c ->
+        val circuit = CircuitLibrary.circuits.maxByOrNull { c ->
             val t = TrackGenerator(c)
             val n = t.samples.size
             (0 until n).maxOf { i -> t.samples[(i + 2) % n].y - t.samples[(i - 2 + n) % n].y }
