@@ -304,12 +304,12 @@ class CarVisualReportTest {
                 val hl = max(1e-4f, sqrt(hx * hx + hy * hy + hz * hz))
                 val sp = max(0f, (nx * hx + ny * hy + nz * hz) / hl)
                 val omv = (1f - ndotv).coerceIn(0f, 1f)
-                val fresnel = omv * omv * omv * (if (ny > -0.15f) 0.24f else 0.06f)
+                val fresnel = omv * omv * omv * (if (ny > -0.15f) 0.12f else 0.03f)
                 val sp2 = sp * sp; val sp4 = sp2 * sp2
                 spec = if (mat == CarModel3D.PartMat.VISOR) {
-                    (sp4 * 0.82f + fresnel * 1.4f + 0.14f).coerceIn(0.08f, 0.88f)
+                    (sp4 * 0.82f + fresnel * 1.4f + 0.12f).coerceIn(0.08f, 0.88f)
                 } else {
-                    (sp4 * sp4 * 0.62f + sp2 * 0.09f + fresnel).coerceIn(0f, 0.64f)
+                    (sp4 * sp4 * sp2 * 0.58f + fresnel).coerceIn(0f, 0.52f)
                 }
             }
             val depth = (p0.third + p1.third + p2.third + p3.third) * 0.25f

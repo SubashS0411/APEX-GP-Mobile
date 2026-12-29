@@ -522,13 +522,12 @@ object CarRenderer {
                         (vSpec * 0.80f + fresnel * 0.42f + (if (ny > 0.1f) 0.18f else 0.06f)).coerceIn(0.08f, 0.88f)
                     }
                     highTier -> {
-                        val sp2 = specPow * specPow; val sp4 = sp2 * sp2; val tight = sp4 * sp4
-                        val broad = sp2 * 0.12f
-                        (tight * 0.64f + broad + fresnel * 0.28f).coerceIn(0f, 0.68f)
+                        val sp2 = specPow * specPow; val sp4 = sp2 * sp2; val tight = sp4 * sp4 * sp2
+                        (tight * 0.62f + fresnel * 0.14f).coerceIn(0f, 0.58f)
                     }
                     else -> {
                         val sp4 = specPow * specPow * specPow * specPow
-                        (sp4 * 0.34f + fresnel * 0.14f).coerceIn(0f, 0.38f)
+                        (sp4 * 0.30f + fresnel * 0.08f).coerceIn(0f, 0.34f)
                     }
                 }
                 if (specAmt > 0.02f) {

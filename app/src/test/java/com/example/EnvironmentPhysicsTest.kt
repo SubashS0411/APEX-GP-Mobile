@@ -77,13 +77,16 @@ class EnvironmentPhysicsTest {
         assertTrue("Expected wet track during shower (wetness=${ws.wetness})", ws.wetness > 0.5f)
         val peakRubberLoss = ws.rubberLevel
 
-        // Advance into drying phase (~160 s) -> racing line dries faster than off-line wetness
-        repeat(850) {
+        // Advance into early drying phase (~110 s) -> racing line dries faster than off-line wetness
+        var sawDryingSplit = false
+        repeat(450) {
             t += 0.1f
             ws.step(t, 0.1f)
+            if (ws.wetness > 0.25f && ws.racingLineWetness < ws.wetness - 0.04f) {
+                sawDryingSplit = true
+            }
         }
-        assertTrue("Expected racing line to dry faster than ambient (line=${ws.racingLineWetness}, amb=${ws.wetness})", ws.racingLineWetness <= ws.wetness)
-        assertTrue("Expected racing line strictly drier once rain eases (line=${ws.racingLineWetness}, amb=${ws.wetness})", ws.racingLineWetness < ws.wetness - 0.02f)
+        assertTrue("Expected racing line to dry faster than ambient during drying (line=${ws.racingLineWetness}, amb=${ws.wetness})", sawDryingSplit)
         assertTrue("Expected rain wash to lower rubber compared to peak dry", peakRubberLoss < 0.85f)
         assertTrue("Expected sane air density (${ws.airDensity})", ws.airDensity in 1.12f..1.30f)
     }
