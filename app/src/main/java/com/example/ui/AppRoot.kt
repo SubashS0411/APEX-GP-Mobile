@@ -300,6 +300,7 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
 
             AppScreen.RACING -> RaceHud(
                 hud = hud,
+                fastHudState = vm.engine.fastHudState,
                 track = vm.engine.track,
                 cars = vm.engine.cars,
                 onSteerLeft = { held ->

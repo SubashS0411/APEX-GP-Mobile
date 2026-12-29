@@ -12,6 +12,7 @@ import com.example.game.track.CircuitLibrary
 import com.example.game.track.SceneryKind
 import com.example.game.track.TrackGenerator
 import com.example.ui.render.SceneProjector
+import com.example.ui.render.TrackPropsRenderer
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -71,9 +72,14 @@ class PerfBenchmarkTest {
         var over50 = 0
         var peakHeapMb = 0L
         var wallTransitionsTotal = 0L
+        var propTransitionsTotal = 0L
         var overlayTransitionsTotal = 0L
         var sunBrushRebuilds = 0L
         var stringAllocsPerFrame = 0L
+        var prevSlowHudObj: com.example.game.HudSnapshot? = null
+        var slowHudEmits = 0L
+        var fastHudEmits = 0L
+        var prevFastHudObj: com.example.game.FastHudState? = null
         val proj = SceneProjector()
         var lastSunKey = Long.MIN_VALUE
         val rt = Runtime.getRuntime()
@@ -102,6 +108,10 @@ class PerfBenchmarkTest {
             engine.frameStep(stepDt)
             val s1 = System.nanoTime()
             simNsSum += (s1 - s0)
+            val curSlow = engine.hudState.value
+            if (curSlow !== prevSlowHudObj) { prevSlowHudObj = curSlow; slowHudEmits++ }
+            val curFast = engine.fastHudState.value
+            if (curFast !== prevFastHudObj) { prevFastHudObj = curFast; fastHudEmits++ }
 
             val track = engine.track
             val n = track.samples.size
@@ -150,6 +160,7 @@ class PerfBenchmarkTest {
             // Segment walk + drawIntoCanvas transition count (mirrors TrackRenderer 6A + 7-8)
             var nextCarIdx = 0
             var pendingWall = false
+            var pendingOuterProps = false
             var offset = aheadSegs
             while (offset >= -behindSegs) {
                 val segStep = when {
@@ -166,30 +177,46 @@ class PerfBenchmarkTest {
                 val drawBarrier = offset < 68
                 val drawKerbLip = showKerb && offset < 40
                 val hasWall = drawPitWall || drawBarrier || drawKerbLip
-                var hasProps = false
+                var hasOuter = false
+                var hasInnerOrOverhead = false
                 if (offset in 0..84) {
                     for (sub in 0 until segStep) {
                         val subIdx = (i0 + sub) % n
-                        if (subIdx in buckets.indices && buckets[subIdx].isNotEmpty()) {
-                            hasProps = true
-                            break
+                        if (subIdx !in buckets.indices) continue
+                        val b = buckets[subIdx]
+                        for (bi in b.indices) {
+                            if (TrackPropsRenderer.isOuterProp(b[bi])) {
+                                hasOuter = true
+                            } else {
+                                hasInnerOrOverhead = true
+                            }
                         }
                     }
                 }
                 if (isBefore) {
                     if (hasWall) wallTransitionsTotal++
+                    if (hasOuter || hasInnerOrOverhead) propTransitionsTotal++
                     while (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) nextCarIdx++
                 } else {
                     if (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) {
+                        if (pendingOuterProps) { propTransitionsTotal++; pendingOuterProps = false }
                         if (pendingWall) { wallTransitionsTotal++; pendingWall = false }
                         while (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) nextCarIdx++
                     }
                     if (hasWall) pendingWall = true
-                    if (hasProps && pendingWall) { wallTransitionsTotal++; pendingWall = false }
+                    if (hasOuter) pendingOuterProps = true
+                    if (hasInnerOrOverhead) {
+                        if (pendingOuterProps) { propTransitionsTotal++; pendingOuterProps = false }
+                        if (pendingWall) { wallTransitionsTotal++; pendingWall = false }
+                        propTransitionsTotal++
+                    }
                 }
                 offset -= segStep
             }
-            if (!isBefore && pendingWall) wallTransitionsTotal++
+            if (!isBefore) {
+                if (pendingOuterProps) propTransitionsTotal++
+                if (pendingWall) wallTransitionsTotal++
+            }
             // 4 solid full-screen overlays (rain sky, storm haze, gradeWarmth, impactFlash)
             if (isBefore) overlayTransitionsTotal += 4
             if (isBefore) stringAllocsPerFrame += 2
@@ -348,6 +375,10 @@ class PerfBenchmarkTest {
             appendLine("AVG_PARTICLE_SCAN_MS=${"%.4f".format(Locale.US, avgParticleLoopMs)}")
             appendLine("PARTICLE_CHECKS_PER_FRAME=${particleChecksTotal / totalFrames}")
             appendLine("WALL_DRAW_INTO_CANVAS_PER_FRAME=${"%.2f".format(Locale.US, wallTransitionsTotal.toDouble() / totalFrames)}")
+            appendLine("PROP_DRAW_INTO_CANVAS_PER_FRAME=${"%.2f".format(Locale.US, propTransitionsTotal.toDouble() / totalFrames)}")
+            appendLine("CARBON_DRAW_PASSES_PER_RUN=${if (isBefore) 2 else 1}")
+            appendLine("FAST_HUD_EMITS_3MIN=$fastHudEmits")
+            appendLine("SLOW_HUD_EMITS_3MIN=$slowHudEmits")
             appendLine("OVERLAY_DRAW_INTO_CANVAS_MAX_PER_FRAME=${overlayTransitionsTotal / totalFrames}")
             appendLine("SUN_BRUSH_REBUILDS_3MIN=$sunBrushRebuilds")
             appendLine("NIGHT_FLOODLIGHTS_DRAWN_600F=$floodlightsDrawn")

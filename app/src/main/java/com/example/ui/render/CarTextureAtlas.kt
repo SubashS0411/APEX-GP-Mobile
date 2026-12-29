@@ -157,7 +157,7 @@ object CarTextureAtlas {
         }
         try {
             val size = (512 * qualityScale).toInt().coerceAtLeast(128)
-            val cacheFile = cacheDir?.let { File(it, "carbon_${activeScaleTag}_$size.png") }
+            val cacheFile = cacheDir?.let { File(it, "carbon_v2_${activeScaleTag}_$size.png") }
             val loaded = if (cacheFile != null && cacheFile.exists()) {
                 BitmapFactory.decodeFile(cacheFile.absolutePath).also {
                     if (it == null) runCatching { cacheFile.delete() }
@@ -178,6 +178,8 @@ object CarTextureAtlas {
                         c.drawLine(x.toFloat(), (y + cell).toFloat(), (x + cell).toFloat(), y.toFloat(), p)
                     }
                 }
+                // Pre-composite clearcoat dark tint once so CarRenderer emits a single drawPath per carbon run
+                c.drawColor(0x731A202C)
                 if (cacheFile != null) saveBitmapQuietly(created, cacheFile)
                 created
             }

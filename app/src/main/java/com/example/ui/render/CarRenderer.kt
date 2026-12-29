@@ -714,10 +714,8 @@ object CarRenderer {
                 if (matOrd < 0) {
                     if (hasCarbonRun) {
                         carbonFillPaint.shader = carbonShader
-                        carbonFillPaint.alpha = 235
+                        carbonFillPaint.alpha = 255
                         nc.drawPath(carbonAndroidPath, carbonFillPaint)
-                        fillPaint.color = 0x731A202C
-                        nc.drawPath(carbonAndroidPath, fillPaint)
                         hasCarbonRun = false
                     }
                     val wi = -1 - matOrd
@@ -828,10 +826,8 @@ object CarRenderer {
                 } else {
                     if (hasCarbonRun) {
                         carbonFillPaint.shader = carbonShader
-                        carbonFillPaint.alpha = 235
+                        carbonFillPaint.alpha = 255
                         nc.drawPath(carbonAndroidPath, carbonFillPaint)
-                        fillPaint.color = 0x731A202C
-                        nc.drawPath(carbonAndroidPath, fillPaint)
                         hasCarbonRun = false
                     }
                     nativeQuadPath.reset()
@@ -873,10 +869,8 @@ object CarRenderer {
             }
             if (hasCarbonRun) {
                 carbonFillPaint.shader = carbonShader
-                carbonFillPaint.alpha = 235
+                carbonFillPaint.alpha = 255
                 nc.drawPath(carbonAndroidPath, carbonFillPaint)
-                fillPaint.color = 0x731A202C
-                nc.drawPath(carbonAndroidPath, fillPaint)
             }
             if (wireframe) {
                 strokePaint.color = wireColorInt

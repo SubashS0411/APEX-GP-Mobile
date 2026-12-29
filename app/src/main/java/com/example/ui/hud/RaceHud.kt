@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.game.FastHudState
 import com.example.game.GameConfig
 import com.example.game.GraphicsQuality
 import com.example.game.HudSnapshot
@@ -74,8 +76,10 @@ import com.example.game.RacePhase
 import com.example.game.SteerControlMode
 import com.example.game.TyreCompound
 import com.example.game.WeatherCondition
+import com.example.game.WeatherSnapshot
 import com.example.game.track.TrackGenerator
 import com.example.game.vehicle.Vehicle
+import kotlinx.coroutines.flow.StateFlow
 import com.example.ui.screens.formatTime
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.BgCarbon
@@ -95,6 +99,7 @@ import kotlin.math.sin
 @Composable
 fun RaceHud(
     hud: HudSnapshot,
+    fastHudState: StateFlow<FastHudState>,
     track: TrackGenerator,
     cars: List<Vehicle>,
     onSteerLeft: (Boolean) -> Unit,
@@ -268,10 +273,10 @@ fun RaceHud(
             }
 
             if (isWide && (!radarExpanded || isExtraWide)) {
-                TrackMinimap(
+                TrackMinimapLeaf(
                     track = track,
                     cars = cars,
-                    snapshotKey = hud.raceTimeSec,
+                    fastHudState = fastHudState,
                     modifier = Modifier.size(92.dp)
                 )
             }
@@ -283,14 +288,14 @@ fun RaceHud(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top
         ) {
-            WeatherRadarWidget(
+            WeatherRadarLeaf(
                 track = track,
                 cars = cars,
                 weather = hud.weather,
-                raceTimeSec = hud.raceTimeSec,
                 quality = hud.quality,
                 expanded = radarExpanded,
-                onToggleExpanded = { radarExpanded = !radarExpanded }
+                onToggleExpanded = { radarExpanded = !radarExpanded },
+                fastHudState = fastHudState
             )
             Column(
                 horizontalAlignment = Alignment.End,
@@ -326,77 +331,16 @@ fun RaceHud(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
-                // Active Tyre Compound & Wear Badge
-                Column(
-                    modifier = Modifier
-                        .width(68.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PanelGlass)
-                        .border(1.dp, Color(hud.tyreCompound.colorArgb).copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 6.dp, vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = if (hud.tyreCompound == TyreCompound.SLICK) "SLK" else "INT",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            color = Color(hud.tyreCompound.colorArgb),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
-                        )
-                    )
-                    val health = (1f - hud.tyreWear).coerceIn(0f, 1f)
-                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(2.dp)).background(BgCarbon)) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(health)
-                                .height(5.dp)
-                                .background(if (health > 0.45f) Color(hud.tyreCompound.colorArgb) else RacingRed)
-                        )
-                    }
-                    Text("${(health * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
-                }
-
-                // Lap & Delta Telemetry Card
-                Column(
-                    modifier = Modifier
-                        .width(134.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(PanelGlass)
-                        .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("L${hud.lap}/${hud.totalLaps}", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan, fontSize = 11.sp))
-                        Text(formatTime(hud.currentLapSec), style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontSize = 9.sp))
-                    }
-                    if (hud.bestLapSec > 0f) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(FastestPurple.copy(alpha = 0.24f))
-                                .border(0.75.dp, FastestPurple.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("BEST", style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold))
-                            Text(formatTime(hud.bestLapSec), style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFE9D5FF), fontWeight = FontWeight.Bold, fontSize = 9.sp))
-                        }
-                    }
-                    if (hud.lap > 1 && hud.bestLapSec > 0f) {
-                        val deltaStr = "%+.2fs".format(hud.lapDeltaSec)
-                        val deltaCol = if (hud.lapDeltaSec <= 0f) SignalGreen else RacingRed
-                        TimingRow("DELTA", deltaStr, deltaCol)
-                    }
-                }
+                TyreWearBadgeLeaf(
+                    tyreCompound = hud.tyreCompound,
+                    fastHudState = fastHudState
+                )
+                LapTimerLeaf(
+                    lap = hud.lap,
+                    totalLaps = hud.totalLaps,
+                    bestLapSec = hud.bestLapSec,
+                    fastHudState = fastHudState
+                )
             }
             }
         }
@@ -566,8 +510,8 @@ fun RaceHud(
 
         // CENTER INTERACTIVE 2.5s PIT BOX MODAL
         if (hud.pitState == PitState.BOXED) {
-            PitBoxOverlay(
-                timerSec = hud.pitTimerSec,
+            PitBoxTimerLeaf(
+                fastHudState = fastHudState,
                 selected = hud.pitTargetCompound,
                 recommended = hud.weather.recommendedCompound,
                 onSelect = onSelectPitCompound,
@@ -575,9 +519,9 @@ fun RaceHud(
             )
         }
 
-        // Bottom-Center: Compact Horizontal Telemetry Cluster
-        TelemetryCluster(
-            hud = hud,
+        // Bottom-Center: Compact Horizontal Telemetry Cluster (leaf StateFlow prevents RaceHud churn)
+        TelemetryClusterLeaf(
+            fastHudState = fastHudState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 2.dp)
@@ -663,13 +607,9 @@ fun RaceHud(
                         )
                     )
                 }
-                HoldControlButton(
-                    label = "BOOST ${(hud.boostEnergy * 100).toInt()}%",
-                    accent = AccentCyan,
-                    width = 108.dp,
-                    height = 48.dp,
-                    tag = "btn_boost",
-                    onPressChange = onBoost
+                BoostButtonLeaf(
+                    fastHudState = fastHudState,
+                    onBoost = onBoost
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -692,6 +632,164 @@ fun RaceHud(
             }
         }
     }
+}
+
+@Composable
+private fun WeatherRadarLeaf(
+    track: TrackGenerator,
+    cars: List<Vehicle>,
+    weather: WeatherSnapshot,
+    quality: GraphicsQuality,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    fastHudState: StateFlow<FastHudState>
+) {
+    val fast by fastHudState.collectAsStateWithLifecycle()
+    WeatherRadarWidget(
+        track = track,
+        cars = cars,
+        weather = weather,
+        raceTimeSec = fast.raceTimeSec,
+        quality = quality,
+        expanded = expanded,
+        onToggleExpanded = onToggleExpanded
+    )
+}
+
+@Composable
+private fun TyreWearBadgeLeaf(
+    tyreCompound: TyreCompound,
+    fastHudState: StateFlow<FastHudState>
+) {
+    val fast by fastHudState.collectAsStateWithLifecycle()
+    Column(
+        modifier = Modifier
+            .width(68.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(PanelGlass)
+            .border(1.dp, Color(tyreCompound.colorArgb).copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = if (tyreCompound == TyreCompound.SLICK) "SLK" else "INT",
+            style = MaterialTheme.typography.labelLarge.copy(
+                color = Color(tyreCompound.colorArgb),
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp
+            )
+        )
+        val health = (1f - fast.tyreWear).coerceIn(0f, 1f)
+        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(2.dp)).background(BgCarbon)) {
+            Box(
+                Modifier
+                    .fillMaxWidth(health)
+                    .height(5.dp)
+                    .background(if (health > 0.45f) Color(tyreCompound.colorArgb) else RacingRed)
+            )
+        }
+        Text("${(health * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 8.sp))
+    }
+}
+
+@Composable
+private fun LapTimerLeaf(
+    lap: Int,
+    totalLaps: Int,
+    bestLapSec: Float,
+    fastHudState: StateFlow<FastHudState>
+) {
+    val fast by fastHudState.collectAsStateWithLifecycle()
+    Column(
+        modifier = Modifier
+            .width(134.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(PanelGlass)
+            .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("L$lap/$totalLaps", style = MaterialTheme.typography.labelLarge.copy(color = AccentCyan, fontSize = 11.sp))
+            Text(formatTime(fast.currentLapSec), style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontSize = 9.sp))
+        }
+        if (bestLapSec > 0f) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(FastestPurple.copy(alpha = 0.24f))
+                    .border(0.75.dp, FastestPurple.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("BEST", style = MaterialTheme.typography.labelSmall.copy(color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold))
+                Text(formatTime(bestLapSec), style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFE9D5FF), fontWeight = FontWeight.Bold, fontSize = 9.sp))
+            }
+        }
+        if (lap > 1 && bestLapSec > 0f) {
+            val deltaStr = "%+.2fs".format(fast.lapDeltaSec)
+            val deltaCol = if (fast.lapDeltaSec <= 0f) SignalGreen else RacingRed
+            TimingRow("DELTA", deltaStr, deltaCol)
+        }
+    }
+}
+
+@Composable
+private fun BoostButtonLeaf(
+    fastHudState: StateFlow<FastHudState>,
+    onBoost: (Boolean) -> Unit
+) {
+    val fast by fastHudState.collectAsStateWithLifecycle()
+    HoldControlButton(
+        label = "BOOST ${(fast.boostEnergy * 100).toInt()}%",
+        accent = AccentCyan,
+        width = 108.dp,
+        height = 48.dp,
+        tag = "btn_boost",
+        onPressChange = onBoost
+    )
+}
+
+@Composable
+private fun PitBoxTimerLeaf(
+    fastHudState: StateFlow<FastHudState>,
+    selected: TyreCompound,
+    recommended: TyreCompound,
+    onSelect: (TyreCompound) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fast by fastHudState.collectAsStateWithLifecycle()
+    PitBoxOverlay(
+        timerSec = fast.pitTimerSec,
+        selected = selected,
+        recommended = recommended,
+        onSelect = onSelect,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun TrackMinimapLeaf(
+    track: TrackGenerator,
+    cars: List<Vehicle>,
+    fastHudState: StateFlow<FastHudState>,
+    modifier: Modifier = Modifier
+) {
+    val fast by fastHudState.collectAsStateWithLifecycle()
+    TrackMinimap(
+        track = track,
+        cars = cars,
+        snapshotKey = fast.raceTimeSec,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -754,7 +852,8 @@ private fun PitBoxOverlay(
 }
 
 @Composable
-private fun TelemetryCluster(hud: HudSnapshot, modifier: Modifier = Modifier) {
+private fun TelemetryClusterLeaf(fastHudState: StateFlow<FastHudState>, modifier: Modifier = Modifier) {
+    val hud by fastHudState.collectAsStateWithLifecycle()
     Column(
         modifier = modifier
             .width(244.dp)

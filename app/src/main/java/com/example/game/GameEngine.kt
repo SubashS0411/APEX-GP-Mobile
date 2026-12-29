@@ -139,6 +139,10 @@ class GameEngine(
 
     private val _hudState = MutableStateFlow(HudSnapshot())
     val hudState: StateFlow<HudSnapshot> = _hudState.asStateFlow()
+    private val _fastHudState = MutableStateFlow(FastHudState())
+    val fastHudState: StateFlow<FastHudState> = _fastHudState.asStateFlow()
+    private var lastSlowHudHash = 0
+    private var hasEmittedSlowHud = false
 
     var onPlayerFinished: ((orderIds: List<String>, playerTotalSec: Float, playerBestLap: Float, fastestLapHolderId: String) -> Unit)? = null
 
@@ -1175,6 +1179,74 @@ class GameEngine(
         val ordered = sortedCarsInPlace()
         val curLapSec = if (phase == RacePhase.COUNTDOWN) 0f else max(0f, raceTimeSec - playerCar.currentLapStartSec)
         val delta = if (playerCar.bestLapSec > 0f && playerCar.lap > 1) curLapSec - (playerCar.bestLapSec * playerCar.trackT) else 0f
+        val speedKmh = (playerCar.speed * 3.6f).toInt()
+
+        // Fast-changing leaf slice always pushed at 10 Hz without forcing full AppRoot/RaceHud recomposition
+        _fastHudState.value = FastHudState(
+            raceTimeSec = raceTimeSec,
+            speedKmh = speedKmh,
+            gear = playerCar.gear,
+            rpmFraction = playerCar.rpmFraction,
+            boostEnergy = playerCar.boostEnergy,
+            boosting = playerCar.boosting,
+            handbrake = playerCar.input.handbrake,
+            drsActive = playerCar.drsActive,
+            currentLapSec = curLapSec,
+            lapDeltaSec = delta,
+            tyreWear = playerCar.tyreWear,
+            pitState = playerCar.pitState,
+            pitTimerSec = playerCar.pitTimerSec
+        )
+
+        val weatherSnapshot = weather.snapshot()
+        val boxRec = PitLaneSystem.isBoxRecommended(playerCar, weather)
+        val perfSnap = if (showPerfOverlay) perfMonitor.snapshot(quality) else _hudState.value.perf
+        var slowHash = phase.ordinal
+        slowHash = 31 * slowHash + countdownLights
+        slowHash = 31 * slowHash + playerCar.position
+        slowHash = 31 * slowHash + playerCar.lap
+        slowHash = 31 * slowHash + playerCar.lastLapSec.toBits()
+        slowHash = 31 * slowHash + playerCar.bestLapSec.toBits()
+        slowHash = 31 * slowHash + (if (playerCar.wrongWay) 1 else 0)
+        slowHash = 31 * slowHash + (if (playerCar.offTrack) 1 else 0)
+        slowHash = 31 * slowHash + (centerBanner?.hashCode() ?: 0)
+        slowHash = 31 * slowHash + (if (centerBannerPurple) 1 else 0)
+        slowHash = 31 * slowHash + fastestLapHolderId.hashCode()
+        slowHash = 31 * slowHash + fastestLapSec.toBits()
+        slowHash = 31 * slowHash + track.definition.name.hashCode()
+        slowHash = 31 * slowHash + cameraMode.ordinal
+        slowHash = 31 * slowHash + quality.ordinal
+        slowHash = 31 * slowHash + timeOfDayPreset.ordinal
+        slowHash = 31 * slowHash + weatherSnapshot.condition.ordinal
+        slowHash = 31 * slowHash + (weatherSnapshot.wetness * 20f).toInt()
+        slowHash = 31 * slowHash + (weatherSnapshot.rainIntensity * 20f).toInt()
+        slowHash = 31 * slowHash + weatherSnapshot.forecastText.hashCode()
+        slowHash = 31 * slowHash + assistLevel.ordinal
+        slowHash = 31 * slowHash + handlingPreset.ordinal
+        slowHash = 31 * slowHash + steerControlMode.ordinal
+        slowHash = 31 * slowHash + (if (autoThrottle) 1 else 0)
+        slowHash = 31 * slowHash + playerCar.tyreCompound.ordinal
+        slowHash = 31 * slowHash + playerCar.pitState.ordinal
+        slowHash = 31 * slowHash + playerCar.pitTargetCompound.ordinal
+        slowHash = 31 * slowHash + (if (boxRec) 1 else 0)
+        slowHash = 31 * slowHash + (if (showPerfOverlay) 1 else 0)
+        slowHash = 31 * slowHash + (if (showPerfOverlay) perfSnap.hashCode() else 0)
+        slowHash = 31 * slowHash + (if (audio.muted) 1 else 0)
+        slowHash = 31 * slowHash + (if (tiltEnabled) 1 else 0)
+        slowHash = 31 * slowHash + (if (isCareerRace) 1 else 0)
+        for (i in ordered.indices) {
+            val c = ordered[i]
+            slowHash = 31 * slowHash + c.id.hashCode()
+            slowHash = 31 * slowHash + c.position
+            slowHash = 31 * slowHash + c.lap
+            slowHash = 31 * slowHash + (if (c.finished) 1 else 0)
+            slowHash = 31 * slowHash + (if (c.pitState != PitState.ON_TRACK) 1 else 0)
+            slowHash = 31 * slowHash + c.tyreCompound.ordinal
+            slowHash = 31 * slowHash + (c.gapSeconds * 2f).toInt()
+        }
+        if (hasEmittedSlowHud && slowHash == lastSlowHudHash) return
+        lastSlowHudHash = slowHash
+        hasEmittedSlowHud = true
 
         _hudState.value = HudSnapshot(
             phase = phase,
@@ -1183,7 +1255,7 @@ class GameEngine(
             position = playerCar.position,
             lap = playerCar.lap,
             totalLaps = GameConfig.TOTAL_LAPS,
-            speedKmh = (playerCar.speed * 3.6f).toInt(),
+            speedKmh = speedKmh,
             gear = playerCar.gear,
             rpmFraction = playerCar.rpmFraction,
             boostEnergy = playerCar.boostEnergy,
@@ -1220,7 +1292,7 @@ class GameEngine(
             cameraMode = cameraMode,
             quality = quality,
             timeOfDay = timeOfDayPreset,
-            weather = weather.snapshot(),
+            weather = weatherSnapshot,
             assistLevel = assistLevel,
             handlingPreset = handlingPreset,
             steerControlMode = steerControlMode,
@@ -1230,9 +1302,9 @@ class GameEngine(
             pitState = playerCar.pitState,
             pitTimerSec = playerCar.pitTimerSec,
             pitTargetCompound = playerCar.pitTargetCompound,
-            boxRecommended = PitLaneSystem.isBoxRecommended(playerCar, weather),
+            boxRecommended = boxRec,
             showPerfOverlay = showPerfOverlay,
-            perf = perfMonitor.snapshot(quality),
+            perf = perfSnap,
             telemetry = playerCar.telemetry.let { t ->
                 val radToDeg = 57.29578f
                 TelemetrySnapshot(

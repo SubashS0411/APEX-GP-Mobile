@@ -341,6 +341,23 @@ data class TelemetrySnapshot(
 )
 
 @Immutable
+data class FastHudState(
+    val raceTimeSec: Float = 0f,
+    val speedKmh: Int = 0,
+    val gear: Int = 1,
+    val rpmFraction: Float = 0f,
+    val boostEnergy: Float = 1f,
+    val boosting: Boolean = false,
+    val handbrake: Boolean = false,
+    val drsActive: Boolean = false,
+    val currentLapSec: Float = 0f,
+    val lapDeltaSec: Float = 0f,
+    val tyreWear: Float = 0f,
+    val pitState: PitState = PitState.ON_TRACK,
+    val pitTimerSec: Float = 0f
+)
+
+@Immutable
 data class HudSnapshot(
     val phase: RacePhase = RacePhase.COUNTDOWN,
     val countdownLights: Int = 0, // 0..5 red, -1 GO

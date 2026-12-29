@@ -84,11 +84,12 @@ class TrackRenderer {
     private val wallAoPath = android.graphics.Path()
     private val birdNativePath = android.graphics.Path()
 
-    // Pre-allocated scratch buffers for projecting track segment wall offsets (zero per-frame alloc)
+    // Pre-allocated scratch buffers for projecting track segment wall offsets & deferred outer props
     private val segIndices = IntArray(180)
     private val segEnds = IntArray(180)
     private val segSteps = IntArray(180)
     private val segOffsets = IntArray(180)
+    private val outerPropVis = IntArray(180)
     // Sutherland-Hodgman near-plane clip scratch buffers (max 5 verts after clipping a quad)
     private val clipInX = FloatArray(8); private val clipInY = FloatArray(8); private val clipInZ = FloatArray(8)
     private val clipOutX = FloatArray(8); private val clipOutY = FloatArray(8); private val clipOutZ = FloatArray(8)
@@ -604,10 +605,11 @@ class TrackRenderer {
             }
             var nextCarIdx = 0
 
-            // 7-8. Back-to-front batched kerb lips, pit walls, barriers, props/bridges/gantries interleaved with cars
+            // 7-8. Back-to-front batched kerb lips, pit walls, barriers, outer props (deferred behind walls), and inner/overhead props
             val buckets = track.sceneryBySample
             var pendingWallStart = 0
             var pendingWall = false
+            var outerPropCount = 0
             for (vi in 0 until visCount) {
                 val i0 = segIndices[vi]
                 val segStep = segSteps[vi]
@@ -616,6 +618,15 @@ class TrackRenderer {
                 val segCamZ = proj.toCamZ(s0.x, s0.z)
 
                 if (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) {
+                    if (outerPropCount > 0) {
+                        val pr0 = System.nanoTime()
+                        flushOuterProps(
+                            this, track, atm, rig.fogDensity, quality, phase, lights,
+                            timeSec, leaderText, lapText, outerPropCount, n
+                        )
+                        propsNs += System.nanoTime() - pr0
+                        outerPropCount = 0
+                    }
                     if (pendingWall) {
                         val wallOps = flushWallsRange(
                             this, track, atm, rig.fogDensity, quality,
@@ -642,17 +653,35 @@ class TrackRenderer {
                     }
                 }
 
-                var hasProps = false
+                var hasOuter = false
+                var hasInnerOrOverhead = false
                 if (segOff in 0..84) {
                     for (sub in 0 until segStep) {
                         val subIdx = (i0 + sub) % n
-                        if (subIdx in buckets.indices && buckets[subIdx].isNotEmpty()) {
-                            hasProps = true
-                            break
+                        if (subIdx !in buckets.indices) continue
+                        val b = buckets[subIdx]
+                        for (bi in b.indices) {
+                            if (TrackPropsRenderer.isOuterProp(b[bi])) {
+                                hasOuter = true
+                            } else {
+                                hasInnerOrOverhead = true
+                            }
                         }
                     }
                 }
-                if (hasProps) {
+                if (hasOuter && outerPropCount < outerPropVis.size) {
+                    outerPropVis[outerPropCount++] = vi
+                }
+                if (hasInnerOrOverhead) {
+                    if (outerPropCount > 0) {
+                        val pr0 = System.nanoTime()
+                        flushOuterProps(
+                            this, track, atm, rig.fogDensity, quality, phase, lights,
+                            timeSec, leaderText, lapText, outerPropCount, n
+                        )
+                        propsNs += System.nanoTime() - pr0
+                        outerPropCount = 0
+                    }
                     if (pendingWall) {
                         val wallOps = flushWallsRange(
                             this, track, atm, rig.fogDensity, quality,
@@ -662,27 +691,39 @@ class TrackRenderer {
                         pendingWall = false
                     }
                     val pr0 = System.nanoTime()
-                    for (sub in 0 until segStep) {
-                        val subIdx = (i0 + sub) % n
-                        TrackPropsRenderer.drawPropsForSegment(
-                            scope = this,
-                            track = track,
-                            idx = subIdx,
-                            proj = proj,
-                            atm = atm,
-                            sponsors = th.sponsorColors,
-                            quality = quality,
-                            phase = phase,
-                            lights = lights,
-                            timeSec = timeSec,
-                            leaderLabel = leaderText,
-                            lapLabel = lapText,
-                            statsOut = stats,
-                            fogDensity = rig.fogDensity
-                        )
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        for (sub in 0 until segStep) {
+                            val subIdx = (i0 + sub) % n
+                            TrackPropsRenderer.drawPropsForSegmentNative(
+                                nc = nc,
+                                track = track,
+                                idx = subIdx,
+                                proj = proj,
+                                atm = atm,
+                                sponsors = th.sponsorColors,
+                                quality = quality,
+                                phase = phase,
+                                lights = lights,
+                                timeSec = timeSec,
+                                leaderLabel = leaderText,
+                                lapLabel = lapText,
+                                statsOut = stats,
+                                fogDensity = rig.fogDensity,
+                                filterMode = TrackPropsRenderer.FILTER_INNER_OR_OVERHEAD
+                            )
+                        }
                     }
                     propsNs += System.nanoTime() - pr0
                 }
+            }
+            if (outerPropCount > 0) {
+                val pr0 = System.nanoTime()
+                flushOuterProps(
+                    this, track, atm, rig.fogDensity, quality, phase, lights,
+                    timeSec, leaderText, lapText, outerPropCount, n
+                )
+                propsNs += System.nanoTime() - pr0
             }
             if (pendingWall) {
                 val wallOps = flushWallsRange(
@@ -989,6 +1030,51 @@ class TrackRenderer {
         fillPaint.color = colorInt
         nc.drawPath(path, fillPaint)
         return true
+    }
+
+    private fun flushOuterProps(
+        scope: DrawScope,
+        track: TrackGenerator,
+        atm: AtmosphereProfile,
+        fogDensity: Float,
+        quality: GraphicsQuality,
+        phase: RacePhase,
+        lights: Int,
+        timeSec: Float,
+        leaderLabel: String,
+        lapLabel: String,
+        outerCount: Int,
+        sampleCount: Int
+    ) {
+        val sponsors = track.definition.theme.sponsorColors
+        scope.drawIntoCanvas { canvas ->
+            val nc = canvas.nativeCanvas
+            for (oi in 0 until outerCount) {
+                val vi = outerPropVis[oi]
+                val i0 = segIndices[vi]
+                val segStep = segSteps[vi]
+                for (sub in 0 until segStep) {
+                    val subIdx = (i0 + sub) % sampleCount
+                    TrackPropsRenderer.drawPropsForSegmentNative(
+                        nc = nc,
+                        track = track,
+                        idx = subIdx,
+                        proj = proj,
+                        atm = atm,
+                        sponsors = sponsors,
+                        quality = quality,
+                        phase = phase,
+                        lights = lights,
+                        timeSec = timeSec,
+                        leaderLabel = leaderLabel,
+                        lapLabel = lapLabel,
+                        statsOut = stats,
+                        fogDensity = fogDensity,
+                        filterMode = TrackPropsRenderer.FILTER_OUTER_ONLY
+                    )
+                }
+            }
+        }
     }
 
     private fun flushWallsRange(
