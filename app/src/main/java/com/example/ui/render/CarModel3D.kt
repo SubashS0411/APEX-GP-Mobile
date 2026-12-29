@@ -119,9 +119,9 @@ object CarModel3D {
 
     private fun buildMesh(lod: LodLevel): CarMesh {
         val initCap = when (lod) {
-            LodLevel.LOD0_SHOWROOM -> 9200
-            LodLevel.LOD0_HERO -> 480
-            LodLevel.LOD1_MID -> 190
+            LodLevel.LOD0_SHOWROOM -> 9400
+            LodLevel.LOD0_HERO -> 1650
+            LodLevel.LOD1_MID -> 240
             LodLevel.LOD2_FAR -> 44
         }
         val out = ArrayList<Face>(initCap)
@@ -134,37 +134,45 @@ object CarModel3D {
         val isShowroom = lod == LodLevel.LOD0_SHOWROOM
         val isHero = lod == LodLevel.LOD0_HERO || isShowroom
 
-        // Tessellation knobs tuned for Showroom 15k–20k tris vs ultra-lean track LOD0/LOD1
+        // Sculpted smooth tessellation: Showroom 15k–20k tris; Hero ~2.2k–2.8k smooth tris on track
         val noseRingSegs = when (lod) {
             LodLevel.LOD0_SHOWROOM -> 36
-            LodLevel.LOD0_HERO -> 6
-            LodLevel.LOD1_MID -> 4
+            LodLevel.LOD0_HERO -> 12
+            LodLevel.LOD1_MID -> 6
             LodLevel.LOD2_FAR -> 4
         }
         val bodySpanSegs = when (lod) {
-            LodLevel.LOD0_SHOWROOM -> 32
-            LodLevel.LOD0_HERO -> 6
-            LodLevel.LOD1_MID -> 4
+            LodLevel.LOD0_SHOWROOM -> 30
+            LodLevel.LOD0_HERO -> 12
+            LodLevel.LOD1_MID -> 6
             LodLevel.LOD2_FAR -> 4
         }
         val sidepodRingSegs = when (lod) {
-            LodLevel.LOD0_SHOWROOM -> 32
-            LodLevel.LOD0_HERO -> 6
-            LodLevel.LOD1_MID -> 4
+            LodLevel.LOD0_SHOWROOM -> 30
+            LodLevel.LOD0_HERO -> 10
+            LodLevel.LOD1_MID -> 6
             LodLevel.LOD2_FAR -> 4
         }
         val wingChordSegs = when (lod) {
-            LodLevel.LOD0_SHOWROOM -> 8
-            LodLevel.LOD0_HERO -> 1
+            LodLevel.LOD0_SHOWROOM -> 7
+            LodLevel.LOD0_HERO -> 2
             else -> 1
         }
         val wingSpanSegs = when (lod) {
-            LodLevel.LOD0_SHOWROOM -> 32
-            LodLevel.LOD0_HERO -> 1
+            LodLevel.LOD0_SHOWROOM -> 28
+            LodLevel.LOD0_HERO -> 4
             else -> 1
         }
-        val tubeSegs = if (isShowroom) 14 else 3
-        val haloArcSegs = if (isShowroom) 30 else 4
+        val tubeSegs = when {
+            isShowroom -> 14
+            isHero -> 5
+            else -> 3
+        }
+        val haloArcSegs = when {
+            isShowroom -> 30
+            isHero -> 10
+            else -> 4
+        }
 
         // ---- 1. Sculpted Underfloor, Venturi Edge Wing & Multi-Strake Rear Diffuser ----
         buildFloorAndDiffuser(out, lod, isShowroom, isHero)
@@ -305,60 +313,62 @@ object CarModel3D {
         isHero: Boolean,
         ringSegs: Int
     ) {
-        // Sleek low long nose cone sweeping smoothly back to the cockpit bulkhead (total nose tip = +2.88 m)
+        // Sleek low long modern F1 duck-bill nose cone sweeping cleanly back to cockpit bulkhead (+2.88 m)
         val rawStations = arrayOf(
-            SuperRing(2.88f, 0.145f, 0.055f, 0.028f, superPower = 2.1f, flatBot = 0.2f, matOverride = PartMat.ACCENT, aoOverride = 0.96f),
-            SuperRing(2.74f, 0.175f, 0.115f, 0.056f, superPower = 2.3f, flatBot = 0.3f, matOverride = PartMat.ACCENT),
-            SuperRing(2.45f, 0.210f, 0.162f, 0.088f, superPower = 2.5f, flatBot = 0.35f),
-            SuperRing(2.08f, 0.248f, 0.196f, 0.125f, superPower = 2.6f, flatBot = 0.40f),
-            SuperRing(1.75f, 0.292f, 0.228f, 0.168f, superPower = 2.7f, flatBot = 0.42f), // Front axle bulkhead
-            SuperRing(1.30f, 0.332f, 0.268f, 0.205f, superPower = 2.8f, flatBot = 0.45f),
-            SuperRing(0.85f, 0.358f, 0.305f, 0.228f, superPower = 2.9f, flatBot = 0.48f),
-            SuperRing(0.42f, 0.365f, 0.332f, 0.236f, superPower = 3.0f, flatBot = 0.50f)  // Cockpit lip
+            SuperRing(2.88f, 0.140f, 0.082f, 0.024f, superPower = 2.6f, flatBot = 0.55f, aoOverride = 0.90f),
+            SuperRing(2.74f, 0.168f, 0.128f, 0.048f, superPower = 2.7f, flatBot = 0.55f),
+            SuperRing(2.45f, 0.206f, 0.166f, 0.082f, superPower = 2.7f, flatBot = 0.52f),
+            SuperRing(2.08f, 0.246f, 0.198f, 0.120f, superPower = 2.8f, flatBot = 0.50f),
+            SuperRing(1.75f, 0.288f, 0.230f, 0.162f, superPower = 2.8f, flatBot = 0.48f), // Front axle bulkhead
+            SuperRing(1.30f, 0.330f, 0.270f, 0.198f, superPower = 2.9f, flatBot = 0.48f),
+            SuperRing(0.85f, 0.356f, 0.305f, 0.224f, superPower = 3.0f, flatBot = 0.50f),
+            SuperRing(0.42f, 0.365f, 0.332f, 0.234f, superPower = 3.0f, flatBot = 0.52f)  // Cockpit lip
         )
         val stations = when {
             isShowroom -> subdivideRings(rawStations, 4) // Ultra-smooth 29 axial rings!
-            isHero -> rawStations
+            isHero -> subdivideRings(rawStations, 2)     // Smooth curved nose on track too!
             else -> arrayOf(rawStations[0], rawStations[2], rawStations[4], rawStations[6], rawStations[7])
         }
         addSuperLoft(out, stations, segs = ringSegs, mat = PartMat.PAINT, aoBase = 0.94f, capStart = true, capEnd = true)
 
-        // Nose center racing accent stripe & race number plate conforming to nose slope
+        // Slim nose tip accent band + subtle racing stripe & race number plate conforming to nose slope
         if (isHero) {
-            val stripeSegs = if (isShowroom) 12 else 3
+            val stripeSegs = if (isShowroom) 12 else 6
             for (i in 0 until stripeSegs) {
                 val t0 = i.toFloat() / stripeSegs
                 val t1 = (i + 1).toFloat() / stripeSegs
-                val z0 = lerp(0.50f, 2.66f, t0)
-                val z1 = lerp(0.50f, 2.66f, t1)
-                val y0 = noseTopY(z0) + 0.006f
-                val y1 = noseTopY(z1) + 0.006f
-                val hw0 = lerp(0.060f, 0.030f, t0)
-                val hw1 = lerp(0.060f, 0.030f, t1)
-                addQuad(out, -hw0, y0, z0, hw0, y0, z0, hw1, y1, z1, -hw1, y1, z1, 0f, 0.96f, 0.26f, PartMat.ACCENT, 0.99f)
+                val z0 = lerp(0.56f, 2.76f, t0)
+                val z1 = lerp(0.56f, 2.76f, t1)
+                val y0 = noseTopY(z0) + 0.008f
+                val y1 = noseTopY(z1) + 0.008f
+                val hw0 = lerp(0.036f, 0.018f, t0)
+                val hw1 = lerp(0.036f, 0.018f, t1)
+                addQuad(out, -hw0, y0, z0, hw0, y0, z0, hw1, y1, z1, -hw1, y1, z1, 0f, 0.96f, 0.26f, PartMat.ACCENT, 0.98f)
             }
-            // Race number panel centered on nose upper deck
+            // Race number panel subtly flush on nose upper deck
             addQuad(
                 out,
-                -0.115f, noseTopY(1.42f) + 0.009f, 1.42f,
-                0.115f, noseTopY(1.42f) + 0.009f, 1.42f,
-                0.095f, noseTopY(2.06f) + 0.009f, 2.06f,
-                -0.095f, noseTopY(2.06f) + 0.009f, 2.06f,
+                -0.105f, noseTopY(1.48f) + 0.012f, 1.48f,
+                0.105f, noseTopY(1.48f) + 0.012f, 1.48f,
+                0.088f, noseTopY(2.02f) + 0.012f, 2.02f,
+                -0.088f, noseTopY(2.02f) + 0.012f, 2.02f,
                 0f, 0.95f, 0.30f,
                 PartMat.NUMBER_PANEL, 1.0f
             )
+            // Nose pitot / vanity probe micro detail on front deck
+            addTubeSegment(out, 0f, noseTopY(0.92f) + 0.01f, 0.92f, 0f, noseTopY(0.92f) + 0.068f, 0.98f, 0.007f, 4, PartMat.CARBON, 0.72f)
         }
     }
 
     private fun noseTopY(z: Float): Float {
-        // Approximate interpolated upper profile of nose stations for conformal decals
         return when {
-            z >= 2.45f -> lerp(0.298f, 0.231f, (z - 2.45f) / 0.29f)
-            z >= 2.08f -> lerp(0.373f, 0.298f, (z - 2.08f) / 0.37f)
-            z >= 1.75f -> lerp(0.460f, 0.373f, (z - 1.75f) / 0.33f)
-            z >= 1.30f -> lerp(0.537f, 0.460f, (z - 1.30f) / 0.45f)
-            z >= 0.85f -> lerp(0.586f, 0.537f, (z - 0.85f) / 0.45f)
-            else -> lerp(0.601f, 0.586f, ((z - 0.42f) / 0.43f).coerceIn(0f, 1f))
+            z >= 2.74f -> lerp(0.216f, 0.164f, (z - 2.74f) / 0.14f)
+            z >= 2.45f -> lerp(0.288f, 0.216f, (z - 2.45f) / 0.29f)
+            z >= 2.08f -> lerp(0.366f, 0.288f, (z - 2.08f) / 0.37f)
+            z >= 1.75f -> lerp(0.450f, 0.366f, (z - 1.75f) / 0.33f)
+            z >= 1.30f -> lerp(0.528f, 0.450f, (z - 1.30f) / 0.45f)
+            z >= 0.85f -> lerp(0.580f, 0.528f, (z - 0.85f) / 0.45f)
+            else -> lerp(0.599f, 0.580f, ((z - 0.42f) / 0.43f).coerceIn(0f, 1f))
         }
     }
 
@@ -381,7 +391,7 @@ object CarModel3D {
             )
             val podStations = when {
                 isShowroom -> subdivideRings(rawPods, 4)
-                isHero -> rawPods
+                isHero -> subdivideRings(rawPods, 2)
                 else -> arrayOf(rawPods[0], rawPods[2], rawPods[4], rawPods[6])
             }
             addSuperLoft(out, podStations, segs = ringSegs, mat = PartMat.PAINT, aoBase = 0.88f, capStart = false, capEnd = true)
@@ -408,27 +418,37 @@ object CarModel3D {
                     mat = PartMat.CARBON,
                     ao = 0.66f
                 )
-                // Side sponsor panel clinging cleanly outside outer sidepod curve (zero skin clipping)
-                val spX0 = side * 0.812f
-                val spX1 = side * 0.672f
+                // Sculpted sidepod sponsor panel hugging exact outer contour (zero clipping / zero white box artifact)
+                val spX0 = side * 0.802f
+                val spX1 = side * 0.722f
                 addQuad(
                     out,
-                    spX0, 0.28f, 0.24f,
-                    spX1, 0.25f, -0.78f,
-                    spX1, 0.39f, -0.78f,
-                    spX0, 0.43f, 0.24f,
-                    side, 0.12f, 0f,
-                    PartMat.SPONSOR_PANEL, 0.94f
+                    spX0, 0.295f, 0.26f,
+                    spX1, 0.258f, -0.66f,
+                    spX1, 0.365f, -0.66f,
+                    spX0, 0.405f, 0.26f,
+                    side, 0.14f, 0f,
+                    PartMat.SPONSOR_PANEL, 0.90f
                 )
-                // Swept racing accent slash proud of sidepod shoulder
+                // Sleek low-profile sidepod undercut accent pinstripe along upper shoulder curve
                 addQuad(
                     out,
-                    side * 0.33f, 0.548f, 0.36f,
-                    side * 0.66f, 0.510f, 0.20f,
-                    side * 0.56f, 0.456f, -0.68f,
-                    side * 0.24f, 0.486f, -0.68f,
-                    side * 0.28f, 0.95f, 0.06f,
-                    PartMat.ACCENT, 0.96f
+                    side * 0.46f, 0.542f, 0.32f,
+                    side * 0.68f, 0.502f, 0.18f,
+                    side * 0.58f, 0.435f, -0.78f,
+                    side * 0.37f, 0.465f, -0.78f,
+                    side * 0.32f, 0.94f, 0.08f,
+                    PartMat.ACCENT, 0.95f
+                )
+                // Dark cooling gill vent louver strips on upper sidepod slope
+                addQuad(
+                    out,
+                    side * 0.42f, 0.525f, -0.06f,
+                    side * 0.59f, 0.492f, -0.14f,
+                    side * 0.55f, 0.458f, -0.58f,
+                    side * 0.39f, 0.488f, -0.52f,
+                    side * 0.30f, 0.95f, 0.05f,
+                    PartMat.MATTE_DARK, 0.38f
                 )
             }
         }
@@ -452,7 +472,7 @@ object CarModel3D {
         )
         val coverStations = when {
             isShowroom -> subdivideRings(rawCover, 4)
-            isHero -> rawCover
+            isHero -> subdivideRings(rawCover, 2)
             else -> arrayOf(rawCover[0], rawCover[2], rawCover[4], rawCover[5])
         }
         addSuperLoft(out, coverStations, segs = ringSegs, mat = PartMat.PAINT, aoBase = 0.92f, capStart = true, capEnd = true)
@@ -470,18 +490,20 @@ object CarModel3D {
             addAirfoilStrip(out, -0.17f, 0.17f, -0.31f, -0.25f, 0.935f, 0.935f, 0.015f, if (isShowroom) 4 else 1, 1, PartMat.ACCENT, 0.98f)
         }
 
-        // Tall razor-thin dorsal shark fin spine tapering to rear wing zone
-        val finSegs = if (isShowroom) 8 else 1
+        // Sleek sculpted shark fin curving down smoothly from roll-hoop airbox toward beam wing
+        val finSegs = if (isShowroom) 10 else 4
         for (i in 0 until finSegs) {
             val t0 = i.toFloat() / finSegs
             val t1 = (i + 1).toFloat() / finSegs
-            val z0 = lerp(-0.46f, -2.02f, t0)
-            val z1 = lerp(-0.46f, -2.02f, t1)
-            val yTop0 = lerp(0.875f, 0.725f, t0)
-            val yTop1 = lerp(0.875f, 0.725f, t1)
-            val yBot0 = lerp(0.68f, 0.36f, t0)
-            val yBot1 = lerp(0.68f, 0.36f, t1)
-            addFin(out, 0f, yTop0, z0, yTop1, z1, yBot1, z1, yBot0, z0, 0.018f, if (i % 2 == 0 || !isShowroom) PartMat.ACCENT else PartMat.PAINT, 0.93f)
+            val z0 = lerp(-0.46f, -1.96f, t0)
+            val z1 = lerp(-0.46f, -1.96f, t1)
+            val yTop0 = lerp(0.855f, 0.46f, t0 * t0 * 0.45f + t0 * 0.55f)
+            val yTop1 = lerp(0.855f, 0.46f, t1 * t1 * 0.45f + t1 * 0.55f)
+            val yBot0 = lerp(0.66f, 0.31f, t0)
+            val yBot1 = lerp(0.66f, 0.31f, t1)
+            addFin(out, 0f, yTop0, z0, yTop1, z1, yBot1, z1, yBot0, z0, 0.016f, PartMat.PAINT, 0.90f)
+            // Thin accent spine trim along top edge of shark fin
+            addFin(out, 0f, yTop0 + 0.018f, z0, yTop1 + 0.018f, z1, yTop1 - 0.006f, z1, yTop0 - 0.006f, z0, 0.018f, PartMat.ACCENT, 0.96f)
         }
     }
 
@@ -501,16 +523,21 @@ object CarModel3D {
         )
         addSuperLoft(out, tub, segs = if (isShowroom) 24 else 8, mat = PartMat.PAINT, aoBase = 0.90f, capStart = false, capEnd = false)
 
-        // Dark recessed cockpit well (strong AO)
+        // Dark recessed cockpit well (strong AO) + U-shaped matte carbon headrest padding collar
         val well = arrayOf(
             SuperRing(0.32f, 0.49f, 0.205f, 0.095f, superPower = 2.8f, flatBot = 0.5f),
             SuperRing(-0.24f, 0.49f, 0.215f, 0.095f, superPower = 2.8f, flatBot = 0.5f)
         )
-        addSuperLoft(out, well, segs = if (isShowroom) 14 else 6, mat = PartMat.MATTE_DARK, aoBase = 0.28f, capStart = true, capEnd = true)
+        addSuperLoft(out, well, segs = if (isShowroom) 14 else 8, mat = PartMat.MATTE_DARK, aoBase = 0.28f, capStart = true, capEnd = true)
+        if (isHero) {
+            // Left/Right/Rear padded headrest wrap around driver helmet
+            addFin(out, -0.175f, 0.53f, -0.26f, 0.53f, 0.04f, 0.61f, 0.02f, 0.63f, -0.26f, 0.036f, PartMat.CARBON, 0.56f)
+            addFin(out, 0.175f, 0.53f, -0.26f, 0.53f, 0.04f, 0.61f, 0.02f, 0.63f, -0.26f, 0.036f, PartMat.CARBON, 0.56f)
+        }
 
         // Sculpted lathed driver helmet + reflective tinted visor band
-        val hLat = if (isShowroom) 12 else if (isHero) 5 else 3
-        val hLon = if (isShowroom) 22 else if (isHero) 8 else 6
+        val hLat = if (isShowroom) 12 else if (isHero) 7 else 3
+        val hLon = if (isShowroom) 22 else if (isHero) 12 else 6
         val hcx = 0f; val hcy = 0.615f; val hcz = -0.08f
         addLathedHelmet(out, hcx, hcy, hcz, rx = 0.132f, ry = 0.135f, rz = 0.155f, latSegs = hLat, lonSegs = hLon, isShowroom = isShowroom)
 
@@ -576,20 +603,11 @@ object CarModel3D {
             )
         }
 
-        // Tall sculpted curved front wing endplates (exact outer boundary x = ±1.00 m)
+        // Sleek swept modern F1 front wing endplates (exact outer boundary x = ±1.00 m, top edge capped cleanly)
         for (side in floatArrayOf(-1f, 1f)) {
             val ex = side * 0.992f
-            val epSegs = if (isShowroom) 6 else 1
-            for (i in 0 until epSegs) {
-                val t0 = i.toFloat() / epSegs
-                val t1 = (i + 1).toFloat() / epSegs
-                val z0 = lerp(2.84f, 2.26f, t0)
-                val z1 = lerp(2.84f, 2.26f, t1)
-                val yTop0 = lerp(0.24f, 0.34f, t0)
-                val yTop1 = lerp(0.24f, 0.34f, t1)
-                val yBot = 0.07f
-                addFin(out, ex, yTop0, z0, yTop1, z1, yBot, z1, yBot, z0, 0.016f, if (t0 > 0.65f) PartMat.ACCENT else PartMat.PAINT, 0.90f)
-            }
+            addFin(out, ex, 0.255f, 2.82f, 0.345f, 2.28f, 0.075f, 2.24f, 0.075f, 2.80f, 0.015f, PartMat.PAINT, 0.90f)
+            addFin(out, ex, 0.268f, 2.80f, 0.358f, 2.28f, 0.335f, 2.28f, 0.246f, 2.80f, 0.017f, PartMat.ACCENT, 0.95f)
             if (isHero) {
                 // Outer diveplane flick tucked cleanly inside 2.00 m max width envelope
                 addAirfoilStrip(
@@ -674,25 +692,32 @@ object CarModel3D {
             dynGroup = 1
         )
 
-        // Curved louvered rear wing endplates
+        // Clean unified sculpted rear wing endplates (eliminates alternating z-fight strips) + DRS actuator pod
+        if (isHero) {
+            val drsPod = arrayOf(
+                SuperRing(-2.34f, 0.78f, 0.032f, 0.044f, superPower = 2.2f, flatBot = 0.2f),
+                SuperRing(-2.60f, 0.78f, 0.024f, 0.036f, superPower = 2.2f, flatBot = 0.2f)
+            )
+            addSuperLoft(out, drsPod, segs = if (isShowroom) 10 else 6, mat = PartMat.CARBON, aoBase = 0.62f, capStart = true, capEnd = true)
+        }
         for (side in floatArrayOf(-1f, 1f)) {
             val ex = side * (halfW + 0.01f)
-            val epSegs = if (isShowroom) 6 else 1
-            for (i in 0 until epSegs) {
-                val t0 = i.toFloat() / epSegs
-                val t1 = (i + 1).toFloat() / epSegs
-                val y0 = lerp(0.32f, 0.90f, t0)
-                val y1 = lerp(0.32f, 0.90f, t1)
-                val zFront0 = lerp(-2.22f, -2.30f, t0)
-                val zFront1 = lerp(-2.22f, -2.30f, t1)
-                val zBack0 = lerp(-2.54f, -2.71f, t0)
-                val zBack1 = lerp(-2.54f, -2.71f, t1)
-                val mat = if (t0 > 0.72f) PartMat.ACCENT else PartMat.PAINT
-                addFin(out, ex, y0, zFront0, y0, zBack0, y1, zBack1, y1, zFront1, 0.018f, mat, 0.86f)
-            }
+            // Single clean painted lower-to-mid sweeping endplate body (top edge first for clean cap)
+            addFin(out, ex, 0.78f, -2.28f, 0.78f, -2.67f, 0.34f, -2.54f, 0.34f, -2.24f, 0.018f, PartMat.PAINT, 0.86f)
+            // Clean upper tip cap + slim trailing accent edge
+            addFin(out, ex, 0.90f, -2.31f, 0.90f, -2.71f, 0.78f, -2.67f, 0.78f, -2.28f, 0.019f, PartMat.ACCENT, 0.94f)
             if (isHero) {
-                // Dark louver vent strip near trailing edge
-                addFin(out, ex + side * 0.008f, 0.56f, -2.54f, 0.56f, -2.66f, 0.68f, -2.66f, 0.68f, -2.54f, 0.014f, PartMat.MATTE_DARK, 0.44f)
+                // Flush dark cooling louver panel on outer endplate face
+                val lx = ex + side * 0.011f
+                addQuad(
+                    out,
+                    lx, 0.56f, -2.52f,
+                    lx, 0.56f, -2.63f,
+                    lx, 0.68f, -2.66f,
+                    lx, 0.68f, -2.54f,
+                    side, 0f, 0f,
+                    PartMat.MATTE_DARK, 0.42f
+                )
             }
         }
     }

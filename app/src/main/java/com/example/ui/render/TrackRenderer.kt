@@ -202,6 +202,11 @@ class TrackRenderer {
 
         val rain = weather.rainIntensity.coerceIn(0f, 1f)
         val wet = weather.wetness.coerceIn(0f, 1f)
+        val lineWet = weather.racingLineWetness.coerceIn(0f, wet)
+        val windMs = weather.windSpeedMs.coerceIn(0f, 14f)
+        val relWindLat = sin(weather.windDirRad - camHeading) * windMs
+        val relWindHead = -cos(weather.windDirRad - camHeading) * windMs
+        val trackHotFrac = ((weather.trackTempC - 28f) / 18f).coerceIn(0f, 1f)
         val speedNorm = (player.speed / 100f).coerceIn(0f, 1.25f)
         val baseFov = when (cameraMode) {
             CameraMode.CHASE -> 0.94f - speedNorm * 0.14f - (if (player.boosting) 0.09f else 0f)
@@ -320,7 +325,7 @@ class TrackRenderer {
                         val cloudSpan = w + 280f
                         val cloudParallax = (camHeading / 6.2831855f) * cloudSpan
                         for (ci in 0 until quality.cloudCount) {
-                            val speed = 5f + (ci % 3) * 2.8f
+                            val speed = 4f + windMs * 1.4f + (ci % 3) * 2.8f
                             val base = (ci * 241f + timeSec * speed - cloudParallax)
                             val cx = ((base % cloudSpan) + cloudSpan) % cloudSpan - 140f
                             val cy = hz * (0.12f + (ci % 4) * 0.125f)
@@ -394,8 +399,8 @@ class TrackRenderer {
             val rw = GameConfig.ROAD_HALF_WIDTH; val kw = rw + GameConfig.KERB_WIDTH; val bw = GameConfig.BARRIER_HALF_WIDTH
             val detailMaxOff = if (quality == GraphicsQuality.MEDIUM) 36 else 48
             val pulseCyan = (timeSec * 4f).toInt() % 2 == 0
-            val wetSheenInt = (((wet * 0.34f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0x0A1624
-            val wetReflectInt = (((wet * 0.16f * 255f).toInt().coerceIn(0, 255)) shl 24) or (envHorizonReflect.toInt() and 0xFFFFFF)
+            val wetSheenInt = (((wet * 0.38f * 255f).toInt().coerceIn(0, 255)) shl 24) or 0x0A1624
+            val wetReflectInt = ((((wet * 0.12f + lineWet * 0.14f) * 255f).toInt().coerceIn(0, 255)) shl 24) or (envHorizonReflect.toInt() and 0xFFFFFF)
 
             // Reset batched layer paths
             grassAPath.reset(); grassBPath.reset()
@@ -475,9 +480,19 @@ class TrackRenderer {
                         if (i0 % 37 == 0) appendQuad(patchPath, s0, s1, -rw * 0.55f, rw * 0.15f)
                         if (i0 % 18 == 0) appendQuad(jointPath, s0, s1, -rw, rw)
                     }
-                    if (wet > 0.15f) {
-                        appendQuad(wetSheenPath, s0, s1, -rw, rw)
-                        if (i0 % 3 == 0) appendQuad(wetReflectPath, s0, s1, -rw * 0.25f, rw * 0.25f)
+                    if (wet > 0.12f) {
+                        val dryGap = (wet - lineWet).coerceIn(0f, 1f)
+                        if (dryGap > 0.06f) {
+                            appendQuad(wetSheenPath, s0, s1, -rw, -rw * 0.34f)
+                            appendQuad(wetSheenPath, s0, s1, rw * 0.34f, rw)
+                        } else {
+                            appendQuad(wetSheenPath, s0, s1, -rw, rw)
+                        }
+                        if (i0 % 3 == 0 && lineWet > 0.10f) appendQuad(wetReflectPath, s0, s1, -rw * 0.25f, rw * 0.25f)
+                        if (wet > 0.35f && abs(sin(s0.s * 0.047f)) > 0.78f) {
+                            val sideP = if ((i0 and 1) == 0) 1f else -1f
+                            appendQuad(wetReflectPath, s0, s1, sideP * rw * 0.42f, sideP * rw * 0.86f)
+                        }
                     }
                     appendQuad(edgeLinePath, s0, s1, -rw, -rw + 0.28f)
                     appendQuad(edgeLinePath, s0, s1, rw - 0.28f, rw)
@@ -542,7 +557,7 @@ class TrackRenderer {
                 if (flushPath(nc, groovePath, grooveColorInt)) groundOps++
                 if (flushPath(nc, patchPath, patchColorInt)) groundOps++
                 if (flushPath(nc, jointPath, jointColorInt)) groundOps++
-                if (wet > 0.15f) {
+                if (wet > 0.12f) {
                     if (flushPath(nc, wetSheenPath, wetSheenInt)) groundOps++
                     if (flushPath(nc, wetReflectPath, wetReflectInt)) groundOps++
                 }
@@ -622,7 +637,7 @@ class TrackRenderer {
                         val pr0 = System.nanoTime()
                         flushOuterProps(
                             this, track, atm, rig.fogDensity, quality, phase, lights,
-                            timeSec, leaderText, lapText, outerPropCount, n
+                            timeSec, leaderText, lapText, outerPropCount, n, windMs
                         )
                         propsNs += System.nanoTime() - pr0
                         outerPropCount = 0
@@ -677,7 +692,7 @@ class TrackRenderer {
                         val pr0 = System.nanoTime()
                         flushOuterProps(
                             this, track, atm, rig.fogDensity, quality, phase, lights,
-                            timeSec, leaderText, lapText, outerPropCount, n
+                            timeSec, leaderText, lapText, outerPropCount, n, windMs
                         )
                         propsNs += System.nanoTime() - pr0
                         outerPropCount = 0
@@ -710,7 +725,8 @@ class TrackRenderer {
                                 lapLabel = lapText,
                                 statsOut = stats,
                                 fogDensity = rig.fogDensity,
-                                filterMode = TrackPropsRenderer.FILTER_INNER_OR_OVERHEAD
+                                filterMode = TrackPropsRenderer.FILTER_INNER_OR_OVERHEAD,
+                                windSpeedMs = windMs
                             )
                         }
                     }
@@ -856,12 +872,13 @@ class TrackRenderer {
                 }
                 val drops = (maxDrops * rain).toInt().coerceAtLeast(6)
                 val dropA = ((0.28f + rain * 0.36f).coerceAtMost(0.65f) * 255f).toInt()
-                val dx = -12f - rain * 10f
-                val dy = 26f + rain * 22f
-                val speed = 640f + rain * 460f
+                val dx = (-relWindLat * 4.2f - rain * 6f).coerceIn(-38f, 38f)
+                val dy = (24f + rain * 22f + relWindHead.coerceIn(-4f, 12f) * 1.4f).coerceIn(18f, 62f)
+                val speed = 640f + rain * 460f + windMs * 24f
                 rainPath.reset()
                 for (di in 0 until drops) {
-                    val rx = (((di * 173f) + (timeSec * 190f) * (1f + (di % 3) * 0.15f)) % (w + 140f)) - 70f
+                    val driftX = (relWindLat * 34f + 120f)
+                    val rx = ((((di * 173f) + (timeSec * driftX) * (1f + (di % 3) * 0.15f)) % (w + 140f)) + (w + 140f)) % (w + 140f) - 70f
                     val ry = (((di * 97f) + (timeSec * speed) * (0.85f + (di % 4) * 0.12f)) % (h + 80f)) - 40f
                     rainPath.moveTo(rx, ry)
                     rainPath.lineTo(rx + dx, ry + dy)
@@ -921,11 +938,12 @@ class TrackRenderer {
                     drawCircle(Color(0xFF00E5FF).copy(alpha = atm.sunFlareAlpha * 0.08f), sr * 0.45f, Offset(sunX + (cx - sunX) * 1.28f, sunY + (cy - sunY) * 1.28f))
                 }
 
-                // Subtle horizontal heat haze shimmer bands
-                if (quality.drawHeatHaze && !atm.isNight && rain < 0.12f) {
+                // Subtle horizontal heat haze shimmer bands scaled by actual track asphalt temperature
+                if (quality.drawHeatHaze && !atm.isNight && rain < 0.12f && trackHotFrac > 0.15f) {
+                    val hAlpha = (trackHotFrac * 0.08f * 255f).toInt().coerceIn(0, 28)
                     drawIntoCanvas { canvas ->
                         val nc = canvas.nativeCanvas
-                        fillPaint.color = hazeColorInt
+                        fillPaint.color = (hAlpha shl 24) or 0xFFFFFF
                         for (hi in 0..2) {
                             val hy = hz + 10f + hi * 14f + sin(timeSec * 5.2f + hi * 2.1f) * 3.0f
                             val hw = w * (0.34f + hi * 0.08f)
@@ -1044,7 +1062,8 @@ class TrackRenderer {
         leaderLabel: String,
         lapLabel: String,
         outerCount: Int,
-        sampleCount: Int
+        sampleCount: Int,
+        windSpeedMs: Float = 2.4f
     ) {
         val sponsors = track.definition.theme.sponsorColors
         scope.drawIntoCanvas { canvas ->
@@ -1070,7 +1089,8 @@ class TrackRenderer {
                         lapLabel = lapLabel,
                         statsOut = stats,
                         fogDensity = fogDensity,
-                        filterMode = TrackPropsRenderer.FILTER_OUTER_ONLY
+                        filterMode = TrackPropsRenderer.FILTER_OUTER_ONLY,
+                        windSpeedMs = windSpeedMs
                     )
                 }
             }

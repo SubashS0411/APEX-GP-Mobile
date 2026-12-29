@@ -89,7 +89,7 @@ object CarRenderer {
         val capacity = cap
     }
 
-    private const val MAX_TRACK_FACES = 1024
+    private const val MAX_TRACK_FACES = 2400
     private const val MAX_SHOWROOM_FACES = 10500
     private val trackBuf = RenderBuf(MAX_TRACK_FACES)
     private val showroomBuf by lazy { RenderBuf(MAX_SHOWROOM_FACES) }
@@ -127,14 +127,16 @@ object CarRenderer {
     // Precomputed unit wheel rings per LOD segment count (eliminates per-segment cos/sin)
     private val wheelCos20 = FloatArray(21) { i -> cos((i * 2.0 * PI / 20.0).toFloat()) }
     private val wheelSin20 = FloatArray(21) { i -> sin((i * 2.0 * PI / 20.0).toFloat()) }
+    private val wheelCos16 = FloatArray(17) { i -> cos((i * 2.0 * PI / 16.0).toFloat()) }
+    private val wheelSin16 = FloatArray(17) { i -> sin((i * 2.0 * PI / 16.0).toFloat()) }
     private val wheelCos10 = FloatArray(11) { i -> cos((i * 2.0 * PI / 10.0).toFloat()) }
     private val wheelSin10 = FloatArray(11) { i -> sin((i * 2.0 * PI / 10.0).toFloat()) }
     private val wheelCos6 = FloatArray(7) { i -> cos((i * 2.0 * PI / 6.0).toFloat()) }
     private val wheelSin6 = FloatArray(7) { i -> sin((i * 2.0 * PI / 6.0).toFloat()) }
     private val wheelCos4 = FloatArray(5) { i -> cos((i * 2.0 * PI / 4.0).toFloat()) }
     private val wheelSin4 = FloatArray(5) { i -> sin((i * 2.0 * PI / 4.0).toFloat()) }
-    private val spokeCos = FloatArray(5) { i -> cos((i * 2.0 * PI / 5.0).toFloat()) }
-    private val spokeSin = FloatArray(5) { i -> sin((i * 2.0 * PI / 5.0).toFloat()) }
+    private val spokeCos = FloatArray(10) { i -> cos((i * 2.0 * PI / 10.0).toFloat()) }
+    private val spokeSin = FloatArray(10) { i -> sin((i * 2.0 * PI / 10.0).toFloat()) }
 
     private fun numberLabel(n: Int): String = numberLabelCache.getOrPut(n) { n.toString() }
 
@@ -233,9 +235,10 @@ object CarRenderer {
             }
         }
 
-        // Smooth animated DRS flap & brake rotor heat
+        // Smooth animated DRS flap & physically coupled carbon-ceramic brake rotor temperature
         val drsOpen = stepSmooth(drsAnimMap, car.id, if (car.drsActive) 1f else 0f, 0.22f)
-        val brakeHeat = stepSmooth(brakeHeatMap, car.id, if (car.isBraking) 1f else 0f, if (car.isBraking) 0.24f else 0.08f)
+        val brakeHeat = ((car.brakeTemp - 0.14f) / 0.86f).coerceIn(0f, 1f)
+        val suspHeave = car.surfaceShake * 0.022f - (car.suspCompressionF + car.suspCompressionR) * 0.45f
 
         renderCar3DProjected(
             scope = scope,
@@ -254,9 +257,9 @@ object CarRenderer {
             camLocalX = localCamX,
             camLocalY = localCamY,
             camLocalZ = localCamZ,
-            bodyPitch = car.bodyPitch,
-            bodyRoll = car.bodyRoll,
-            suspOffset = car.surfaceShake * 0.025f,
+            bodyPitch = car.bodyPitch + car.slopePitchRad * 0.45f,
+            bodyRoll = car.bodyRoll + (car.windPushLat / 1800f).coerceIn(-0.08f, 0.08f),
+            suspOffset = suspHeave,
             steerAngle = car.steerAngle,
             wheelSpin = car.wheelSpin,
             speed = car.speed,
@@ -497,32 +500,44 @@ object CarRenderer {
             buf.px3[drawCount] = screenCenterX + ((dx * rx + dz * rz) * scalePxPerMeter * p3)
             buf.py3[drawCount] = screenCenterY - ((dx * ux + (dy - targetY) * uy + dz * uz) * scalePxPerMeter * p3)
 
-            // Hemisphere + directional sun Lambert + baked AO
+            // Deep automotive hemisphere + directional sun Lambert + baked AO (keeps red rich, never chalky pink!)
             val ndotl = max(0f, nx * sunX + ny * sunY + nz * sunZ)
-            val hemi = 0.56f + ny * 0.24f
-            val lit = ((hemi * 0.62f + ndotl * 0.58f) * ao).coerceIn(0.22f, 1.24f)
+            val viewLen = max(1e-4f, sqrt(vx * vx + vy * vy + vz * vz))
+            val vxN = vx / viewLen; val vyN = vy / viewLen; val vzN = vz / viewLen
+            val ndotv = max(0f, nx * vxN + ny * vyN + nz * vzN)
+            val hemi = 0.40f + ny * 0.22f
+            val lit = ((hemi * 0.56f + ndotl * 0.68f) * ao).coerceIn(0.16f, 1.18f)
 
             var shaded = shadeColor(baseArgb, lit)
-            // Glossy clearcoat paint, helmet & reflective visor env highlights
+            // Glossy dual-lobe clearcoat paint + Fresnel sky reflection rim sheen
             if (mat == CarModel3D.PartMat.PAINT || mat == CarModel3D.PartMat.HELMET || mat == CarModel3D.PartMat.VISOR || mat == CarModel3D.PartMat.SPONSOR_PANEL) {
-                val viewLen = max(1e-4f, sqrt(vx * vx + vy * vy + vz * vz))
-                val hx = (sunX + vx / viewLen); val hy = (sunY + vy / viewLen); val hz = (sunZ + vz / viewLen)
+                val hx = sunX + vxN; val hy = sunY + vyN; val hz = sunZ + vzN
                 val hLen = max(1e-4f, sqrt(hx * hx + hy * hy + hz * hz))
                 val specPow = max(0f, (nx * hx + ny * hy + nz * hz) / hLen)
+                val omv = (1f - ndotv).coerceIn(0f, 1f)
+                val fresnel = omv * omv * omv * (if (ny > -0.15f) 1f else 0.35f)
                 val specAmt = when {
                     mat == CarModel3D.PartMat.VISOR -> {
-                        val vSpec = specPow * specPow * specPow
-                        (vSpec * 0.72f + (if (ny > 0.1f) 0.28f else 0.10f)).coerceIn(0.08f, 0.85f)
+                        val vSpec = specPow * specPow * specPow * specPow
+                        (vSpec * 0.80f + fresnel * 0.42f + (if (ny > 0.1f) 0.18f else 0.06f)).coerceIn(0.08f, 0.88f)
                     }
                     highTier -> {
-                        val tight = specPow * specPow * specPow * specPow * specPow
-                        (tight * 0.58f + (if (ny > 0.42f) 0.20f else 0.04f)).coerceIn(0f, 0.60f)
+                        val sp2 = specPow * specPow; val sp4 = sp2 * sp2; val tight = sp4 * sp4
+                        val broad = sp2 * 0.12f
+                        (tight * 0.64f + broad + fresnel * 0.28f).coerceIn(0f, 0.68f)
                     }
-                    else -> (specPow * specPow * 0.24f).coerceIn(0f, 0.26f)
+                    else -> {
+                        val sp4 = specPow * specPow * specPow * specPow
+                        (sp4 * 0.34f + fresnel * 0.14f).coerceIn(0f, 0.38f)
+                    }
                 }
                 if (specAmt > 0.02f) {
                     shaded = SkyEnvironmentCache.lerpArgb(shaded, envSpecArgb, specAmt)
                 }
+            } else if (mat == CarModel3D.PartMat.EXHAUST) {
+                // Subtle titanium heat-bluing sheen on exhaust exit
+                val bl = max(0f, 1f - ndotv) * 0.42f
+                shaded = SkyEnvironmentCache.lerpArgb(shaded, 0xFF3E528CL, bl)
             }
 
             buf.fDepth[drawCount] = depth
@@ -629,7 +644,7 @@ object CarRenderer {
         val uSin: FloatArray
         when (lod) {
             CarModel3D.LodLevel.LOD0_SHOWROOM -> { segs = 20; uCos = wheelCos20; uSin = wheelSin20 }
-            CarModel3D.LodLevel.LOD0_HERO -> { segs = 10; uCos = wheelCos10; uSin = wheelSin10 }
+            CarModel3D.LodLevel.LOD0_HERO -> { segs = 16; uCos = wheelCos16; uSin = wheelSin16 }
             CarModel3D.LodLevel.LOD1_MID -> { segs = 6; uCos = wheelCos6; uSin = wheelSin6 }
             CarModel3D.LodLevel.LOD2_FAR -> { segs = 4; uCos = wheelCos4; uSin = wheelSin4 }
         }
@@ -740,54 +755,90 @@ object CarRenderer {
                     val halfW = rPx * squash
                     val halfH = rPx
 
-                    fillPaint.color = 0xFF13171F.toInt()
+                    // Grounded contact patch shadow right underneath tyre
+                    if (rPx > 8f) {
+                        fillPaint.color = 0xAA000000.toInt()
+                        wheelRect.set(hx - halfW * 1.12f, hy + halfH * 0.78f, hx + halfW * 1.12f, hy + halfH * 1.08f)
+                        nc.drawOval(wheelRect, fillPaint)
+                    }
+                    // Tyre outer shoulder + dark matte rubber sidewall
+                    fillPaint.color = 0xFF10131A.toInt()
                     wheelRect.set(hx - halfW, hy - halfH, hx + halfW, hy + halfH)
                     nc.drawOval(wheelRect, fillPaint)
-
-                    val ringScale = 0.78f
-                    strokePaint.color = compoundInt
-                    strokePaint.strokeWidth = (rPx * 0.10f).coerceAtLeast(1.4f)
-                    wheelRect.set(hx - halfW * ringScale, hy - halfH * ringScale, hx + halfW * ringScale, hy + halfH * ringScale)
+                    strokePaint.color = 0x3364748B
+                    strokePaint.strokeWidth = (rPx * 0.045f).coerceAtLeast(1f)
+                    wheelRect.set(hx - halfW * 0.94f, hy - halfH * 0.94f, hx + halfW * 0.94f, hy + halfH * 0.94f)
                     nc.drawOval(wheelRect, strokePaint)
 
-                    val rimScale = 0.54f
-                    fillPaint.color = 0xFF2B323E.toInt()
+                    // Compound stripe arcs rotating cleanly at low speed, full glowing ring at speed
+                    val ringScale = 0.77f
+                    strokePaint.color = compoundInt
+                    strokePaint.strokeWidth = (rPx * 0.088f).coerceAtLeast(1.3f)
+                    wheelRect.set(hx - halfW * ringScale, hy - halfH * ringScale, hx + halfW * ringScale, hy + halfH * ringScale)
+                    if (wheelBlur < 0.45f && rPx > 14f) {
+                        val spinDeg = Math.toDegrees(spinAngle.toDouble()).toFloat()
+                        nc.drawArc(wheelRect, spinDeg, 88f, false, strokePaint)
+                        nc.drawArc(wheelRect, spinDeg + 120f, 88f, false, strokePaint)
+                        nc.drawArc(wheelRect, spinDeg + 240f, 88f, false, strokePaint)
+                    } else {
+                        nc.drawOval(wheelRect, strokePaint)
+                    }
+
+                    // Recessed deep dark wheel barrel + machined alloy outer lip
+                    val rimScale = 0.56f
+                    fillPaint.color = 0xFF0A0D13.toInt()
                     wheelRect.set(hx - halfW * rimScale, hy - halfH * rimScale, hx + halfW * rimScale, hy + halfH * rimScale)
                     nc.drawOval(wheelRect, fillPaint)
+                    strokePaint.color = 0xFF64748B.toInt()
+                    strokePaint.strokeWidth = (rPx * 0.036f).coerceAtLeast(1f)
+                    nc.drawOval(wheelRect, strokePaint)
 
                     if (brakeHeat > 0.08f) {
                         val bOuterAlpha = (brakeHeat * 0.85f * 255f).toInt().coerceIn(0, 230)
                         fillPaint.color = (bOuterAlpha shl 24) or 0xFF3B00
-                        wheelRect.set(hx - halfW * 0.42f, hy - rPx * 0.42f, hx + halfW * 0.42f, hy + rPx * 0.42f)
+                        wheelRect.set(hx - halfW * 0.44f, hy - rPx * 0.44f, hx + halfW * 0.44f, hy + rPx * 0.44f)
                         nc.drawOval(wheelRect, fillPaint)
                         val bCoreAlpha = (brakeHeat * 0.92f * 255f).toInt().coerceIn(0, 242)
                         fillPaint.color = (bCoreAlpha shl 24) or 0xFFD97D
-                        wheelRect.set(hx - halfW * 0.22f, hy - rPx * 0.22f, hx + halfW * 0.22f, hy + rPx * 0.22f)
+                        wheelRect.set(hx - halfW * 0.24f, hy - rPx * 0.24f, hx + halfW * 0.24f, hy + rPx * 0.24f)
                         nc.drawOval(wheelRect, fillPaint)
                         statsOut[0] += 2; statsOut[1] += 4
                     }
 
+                    // 10-spoke modern F1 aero rim swapping to metallic radial blur ring at high speed
                     if (wheelBlur < 0.72f && rPx > 7f) {
-                        val spAlpha = ((1f - wheelBlur * 0.85f).coerceIn(0.15f, 1f) * 255f).toInt()
-                        strokePaint.color = (spAlpha shl 24) or 0xCBD5E1
-                        strokePaint.strokeWidth = (rPx * 0.07f).coerceAtLeast(1f)
-                        val sxRad = halfW * rimScale * 0.88f
-                        val syRad = halfH * rimScale * 0.88f
-                        for (sp in 0 until 5) {
+                        val spAlpha = ((1f - wheelBlur * 0.78f).coerceIn(0.22f, 1f) * 255f).toInt()
+                        strokePaint.color = (spAlpha shl 24) or 0x94A3B8
+                        strokePaint.strokeWidth = (rPx * 0.048f).coerceAtLeast(1f)
+                        val sxRad = halfW * rimScale * 0.90f
+                        val syRad = halfH * rimScale * 0.90f
+                        for (sp in 0 until 10) {
                             val ca = spokeCos[sp] * cosWheelSpin - spokeSin[sp] * sinWheelSpin
                             val sa = spokeSin[sp] * cosWheelSpin + spokeCos[sp] * sinWheelSpin
                             nc.drawLine(hx, hy, hx + ca * sxRad, hy + sa * syRad, strokePaint)
                         }
                     } else if (rPx > 7f) {
-                        strokePaint.color = 0x66CBD5E1
+                        strokePaint.color = 0x6694A3B8
                         strokePaint.strokeWidth = (rPx * 0.14f).coerceAtLeast(1.6f)
                         wheelRect.set(hx - halfW * 0.42f, hy - halfH * 0.42f, hx + halfW * 0.42f, hy + halfH * 0.42f)
                         nc.drawOval(wheelRect, strokePaint)
                     }
 
+                    // Anodized F1 center-lock wheel nut (red on left side, blue on right side)
+                    if (rPx > 9f) {
+                        fillPaint.color = if (sideSign < 0f) 0xFFDC2626.toInt() else 0xFF2563EB.toInt()
+                        val nutR = (rPx * 0.105f).coerceAtLeast(1.6f)
+                        wheelRect.set(hx - nutR * squash, hy - nutR, hx + nutR * squash, hy + nutR)
+                        nc.drawOval(wheelRect, fillPaint)
+                        fillPaint.color = 0xFFCBD5E1.toInt()
+                        val coreR = nutR * 0.45f
+                        wheelRect.set(hx - coreR * squash, hy - coreR, hx + coreR * squash, hy + coreR)
+                        nc.drawOval(wheelRect, fillPaint)
+                    }
+
                     if (isHeroOrShowroom && rPx > 14f) {
                         fillPaint.color = 0x99FFFFFF.toInt()
-                        val tickR = (rPx * 0.055f).coerceAtLeast(1.2f)
+                        val tickR = (rPx * 0.045f).coerceAtLeast(1.2f)
                         val dxT = cosTick0 * halfW * 0.88f
                         val dyT = sinTick0 * halfH * 0.88f
                         nc.drawCircle(hx + dxT, hy + dyT, tickR, fillPaint)

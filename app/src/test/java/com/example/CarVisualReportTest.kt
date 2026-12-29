@@ -293,24 +293,32 @@ class CarVisualReportTest {
             val p2 = projPt(x2, y2, z2) ?: return
             val p3 = projPt(x3, y3, z3) ?: return
             val ndotl = max(0f, nx * sunX + ny * sunY + nz * sunZ)
-            val hemi = 0.56f + ny * 0.24f
-            val lit = ((hemi * 0.62f + ndotl * 0.60f) * ao).coerceIn(0.22f, 1.25f)
+            val vl = max(1e-4f, sqrt(vx * vx + vy * vy + vz * vz))
+            val vxN = vx / vl; val vyN = vy / vl; val vzN = vz / vl
+            val ndotv = max(0f, nx * vxN + ny * vyN + nz * vzN)
+            val hemi = 0.40f + ny * 0.22f
+            val lit = ((hemi * 0.56f + ndotl * 0.68f) * ao).coerceIn(0.16f, 1.18f)
             var spec = 0f
-            if (mat == CarModel3D.PartMat.PAINT || mat == CarModel3D.PartMat.HELMET || mat == CarModel3D.PartMat.VISOR) {
-                val vl = max(1e-4f, sqrt(vx * vx + vy * vy + vz * vz))
-                val hx = sunX + vx / vl; val hy = sunY + vy / vl; val hz = sunZ + vz / vl
+            if (mat == CarModel3D.PartMat.PAINT || mat == CarModel3D.PartMat.HELMET || mat == CarModel3D.PartMat.VISOR || mat == CarModel3D.PartMat.SPONSOR_PANEL) {
+                val hx = sunX + vxN; val hy = sunY + vyN; val hz = sunZ + vzN
                 val hl = max(1e-4f, sqrt(hx * hx + hy * hy + hz * hz))
                 val sp = max(0f, (nx * hx + ny * hy + nz * hz) / hl)
-                spec = (sp * sp * sp * sp * 0.52f).coerceIn(0f, 0.55f)
+                val omv = (1f - ndotv).coerceIn(0f, 1f)
+                val fresnel = omv * omv * omv * (if (ny > -0.15f) 0.24f else 0.06f)
+                val sp2 = sp * sp; val sp4 = sp2 * sp2
+                spec = if (mat == CarModel3D.PartMat.VISOR) {
+                    (sp4 * 0.82f + fresnel * 1.4f + 0.14f).coerceIn(0.08f, 0.88f)
+                } else {
+                    (sp4 * sp4 * 0.62f + sp2 * 0.09f + fresnel).coerceIn(0f, 0.64f)
+                }
             }
             val depth = (p0.third + p1.third + p2.third + p3.third) * 0.25f
             val hex = shadeHex(baseArgb, lit, spec)
             val strokeHex = when {
                 wireframe -> "#22d3ee"
-                mat == CarModel3D.PartMat.CARBON || mat == CarModel3D.PartMat.MATTE_DARK -> "#263042"
                 else -> hex
             }
-            quads.add(DrawQuad(p0.first, p0.second, p1.first, p1.second, p2.first, p2.second, p3.first, p3.second, depth, hex, strokeHex, if (wireframe) 0.30f else 0.65f))
+            quads.add(DrawQuad(p0.first, p0.second, p1.first, p1.second, p2.first, p2.second, p3.first, p3.second, depth, hex, strokeHex, if (wireframe) 0.30f else 0.50f))
         }
 
         // Body faces (Velo Rosso hero livery)
@@ -333,56 +341,91 @@ class CarVisualReportTest {
             pushFace(f.x0, f.y0, f.z0, f.x1, f.y1, f.z1, f.x2, f.y2, f.z2, f.x3, f.y3, f.z3, f.nx, f.ny, f.nz, f.mat, f.ao, baseCol)
         }
 
-        // 4 wheels with tread cylinders, sidewalls & compound rings
+        // 4 solid 360° wheels: tread cylinders, BOTH outer & inner sidewalls, compound ring, alloy rim lip, spokes & center-lock nut!
         val wxs = floatArrayOf(-CarModel3D.FRONT_TRACK_X, CarModel3D.FRONT_TRACK_X, -CarModel3D.REAR_TRACK_X, CarModel3D.REAR_TRACK_X)
         val wzs = floatArrayOf(CarModel3D.FRONT_AXLE_Z, CarModel3D.FRONT_AXLE_Z, CarModel3D.REAR_AXLE_Z, CarModel3D.REAR_AXLE_Z)
         val wrs = floatArrayOf(CarModel3D.FRONT_WHEEL_R, CarModel3D.FRONT_WHEEL_R, CarModel3D.REAR_WHEEL_R, CarModel3D.REAR_WHEEL_R)
         val wws = floatArrayOf(CarModel3D.FRONT_WHEEL_W, CarModel3D.FRONT_WHEEL_W, CarModel3D.REAR_WHEEL_W, CarModel3D.REAR_WHEEL_W)
-        val segs = 20
+        val segs = 24
         val step = (2.0 * PI / segs).toFloat()
         for (wi in 0 until 4) {
             val wcx = wxs[wi]; val wcy = wrs[wi]; val wcz = wzs[wi]
             val r = wrs[wi]; val hw = wws[wi] * 0.5f
+            val sideOut = if (wcx >= 0f) 1f else -1f
             for (si in 0 until segs) {
                 val a0 = si * step; val a1 = a0 + step
                 val c0 = cos(a0); val s0 = sin(a0); val c1 = cos(a1); val s1 = sin(a1)
                 val ny = sin(a0 + step * 0.5f); val nz = cos(a0 + step * 0.5f)
-                val ao = (0.48f + (ny + 1f) * 0.28f).coerceIn(0.35f, 0.98f)
+                val ao = (0.42f + (ny + 1f) * 0.30f).coerceIn(0.30f, 0.96f)
                 pushFace(
                     wcx - hw, wcy + s0 * r, wcz + c0 * r,
                     wcx + hw, wcy + s0 * r, wcz + c0 * r,
                     wcx + hw, wcy + s1 * r, wcz + c1 * r,
                     wcx - hw, wcy + s1 * r, wcz + c1 * r,
-                    0f, ny, nz, CarModel3D.PartMat.TYRE_RUBBER, ao, 0xFF191D26L
+                    0f, ny, nz, CarModel3D.PartMat.TYRE_RUBBER, ao, 0xFF181C24L
                 )
-                // Sidewalls
-                val sideOut = if (wcx >= 0f) 1f else -1f
-                val sx = wcx + sideOut * hw
-                val ri = r * 0.55f
-                pushFace(
-                    sx, wcy + s0 * r, wcz + c0 * r,
-                    sx, wcy + s1 * r, wcz + c1 * r,
-                    sx, wcy + s1 * ri, wcz + c1 * ri,
-                    sx, wcy + s0 * ri, wcz + c0 * ri,
-                    sideOut, 0f, 0f, CarModel3D.PartMat.TYRE_RUBBER, 0.85f, 0xFF161A22L
-                )
-                // Compound ring band
-                val rc0 = r * 0.72f; val rc1 = r * 0.80f
-                pushFace(
-                    sx + sideOut * 0.002f, wcy + s0 * rc1, wcz + c0 * rc1,
-                    sx + sideOut * 0.002f, wcy + s1 * rc1, wcz + c1 * rc1,
-                    sx + sideOut * 0.002f, wcy + s1 * rc0, wcz + c1 * rc0,
-                    sx + sideOut * 0.002f, wcy + s0 * rc0, wcz + c0 * rc0,
-                    sideOut, 0f, 0f, CarModel3D.PartMat.ACCENT, 0.98f, 0xFFEF4444L
-                )
-                // Alloy rim dish
-                pushFace(
-                    sx - sideOut * 0.015f, wcy, wcz,
-                    sx - sideOut * 0.015f, wcy + s0 * ri, wcz + c0 * ri,
-                    sx - sideOut * 0.015f, wcy + s1 * ri, wcz + c1 * ri,
-                    sx - sideOut * 0.015f, wcy, wcz,
-                    sideOut, 0f, 0f, CarModel3D.PartMat.RIM_ALLOY, 0.80f, 0xFF475569L
-                )
+                // Emit BOTH outer & inner sidewalls so far-side wheels are never hollow!
+                val ri = r * 0.56f
+                for (faceSign in floatArrayOf(-1f, 1f)) {
+                    val sx = wcx + faceSign * hw
+                    pushFace(
+                        sx, wcy + s0 * r, wcz + c0 * r,
+                        sx, wcy + s1 * r, wcz + c1 * r,
+                        sx, wcy + s1 * ri, wcz + c1 * ri,
+                        sx, wcy + s0 * ri, wcz + c0 * ri,
+                        faceSign, 0f, 0f, CarModel3D.PartMat.TYRE_RUBBER, (0.68f + (ny + 1f) * 0.14f), 0xFF141820L
+                    )
+                    // Recessed dark wheel barrel backing
+                    pushFace(
+                        sx - faceSign * 0.018f, wcy, wcz,
+                        sx - faceSign * 0.018f, wcy + s0 * ri, wcz + c0 * ri,
+                        sx - faceSign * 0.018f, wcy + s1 * ri, wcz + c1 * ri,
+                        sx - faceSign * 0.018f, wcy, wcz,
+                        faceSign, 0f, 0f, CarModel3D.PartMat.MATTE_DARK, 0.45f, 0xFF0A0D13L
+                    )
+                    // Machined alloy rim lip ring
+                    val lip0 = ri * 0.90f; val lip1 = ri * 1.02f
+                    pushFace(
+                        sx + faceSign * 0.002f, wcy + s0 * lip1, wcz + c0 * lip1,
+                        sx + faceSign * 0.002f, wcy + s1 * lip1, wcz + c1 * lip1,
+                        sx + faceSign * 0.002f, wcy + s1 * lip0, wcz + c1 * lip0,
+                        sx + faceSign * 0.002f, wcy + s0 * lip0, wcz + c0 * lip0,
+                        faceSign, 0f, 0f, CarModel3D.PartMat.RIM_ALLOY, 0.92f, 0xFF64748BL
+                    )
+                    // Alternating metallic turbine spokes (12 spokes around rim)
+                    if (si % 2 == 0) {
+                        val spIn = r * 0.14f; val spOut = ri * 0.92f
+                        pushFace(
+                            sx - faceSign * 0.008f, wcy + s0 * spOut, wcz + c0 * spOut,
+                            sx - faceSign * 0.008f, wcy + s1 * spOut, wcz + c1 * spOut,
+                            sx - faceSign * 0.008f, wcy + s1 * spIn, wcz + c1 * spIn,
+                            sx - faceSign * 0.008f, wcy + s0 * spIn, wcz + c0 * spIn,
+                            faceSign, 0f, 0f, CarModel3D.PartMat.RIM_ALLOY, 0.88f, 0xFF94A3B8L
+                        )
+                    }
+                    // Center-lock anodized wheel nut (red left / blue right)
+                    val nutR = r * 0.12f
+                    val nutCol = if (wcx < 0f) 0xFFDC2626L else 0xFF2563EBL
+                    pushFace(
+                        sx + faceSign * 0.004f, wcy, wcz,
+                        sx + faceSign * 0.004f, wcy + s0 * nutR, wcz + c0 * nutR,
+                        sx + faceSign * 0.004f, wcy + s1 * nutR, wcz + c1 * nutR,
+                        sx + faceSign * 0.004f, wcy, wcz,
+                        faceSign, 0f, 0f, CarModel3D.PartMat.RIM_ALLOY, 1.0f, nutCol
+                    )
+                }
+                // Segmented compound stripe on outer sidewall (3 sleek F1 racing arcs)
+                if ((si % 8) < 6) {
+                    val sx = wcx + sideOut * hw
+                    val rc0 = r * 0.72f; val rc1 = r * 0.80f
+                    pushFace(
+                        sx + sideOut * 0.003f, wcy + s0 * rc1, wcz + c0 * rc1,
+                        sx + sideOut * 0.003f, wcy + s1 * rc1, wcz + c1 * rc1,
+                        sx + sideOut * 0.003f, wcy + s1 * rc0, wcz + c1 * rc0,
+                        sx + sideOut * 0.003f, wcy + s0 * rc0, wcz + c0 * rc0,
+                        sideOut, 0f, 0f, CarModel3D.PartMat.ACCENT, 0.96f, 0xFFEF4444L
+                    )
+                }
             }
         }
 
