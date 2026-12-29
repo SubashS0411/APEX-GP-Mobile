@@ -91,6 +91,15 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     val useGl3 = remember(view.context) { supportsGlEs3(view.context) }
     val glRenderer = remember(useGl3) { if (useGl3) ApexGLRenderer(isShowroom = false) else null }
     val density = LocalDensity.current.density
+    val uiScope = rememberCoroutineScope()
+    var frameNanos by remember { mutableLongStateOf(0L) }
+    var steerLeftHeld by remember { mutableLongStateOf(0L) }
+    var steerRightHeld by remember { mutableLongStateOf(0L) }
+    var photoYaw by remember { mutableFloatStateOf(0f) }
+    var photoPitch by remember { mutableFloatStateOf(0.32f) }
+    var photoDist by remember { mutableFloatStateOf(11.5f) }
+    var photoSaveStatus by remember { mutableStateOf<String?>(null) }
+
     SideEffect {
         vm.engine.perfMonitor.pixelRatio = density
         glRenderer?.let {
@@ -101,14 +110,6 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
             it.photoDist = photoDist
         }
     }
-    val uiScope = rememberCoroutineScope()
-    var frameNanos by remember { mutableLongStateOf(0L) }
-    var steerLeftHeld by remember { mutableLongStateOf(0L) }
-    var steerRightHeld by remember { mutableLongStateOf(0L) }
-    var photoYaw by remember { mutableFloatStateOf(0f) }
-    var photoPitch by remember { mutableFloatStateOf(0.32f) }
-    var photoDist by remember { mutableFloatStateOf(11.5f) }
-    var photoSaveStatus by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(renderer) {
         onDispose { renderer.dispose() }

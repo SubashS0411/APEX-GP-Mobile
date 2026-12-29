@@ -302,6 +302,8 @@ class GLTrackBatch {
     var trunkMesh: GLMesh? = null
     var metalMesh: GLMesh? = null
     var sponsorMesh: GLMesh? = null
+    var groundMesh: GLMesh? = null
+    var mountainMesh: GLMesh? = null
     var gantryBulbs = Array(5) { GLMesh(0, 0, 0) }
     var pitFloorMesh: GLMesh? = null
     var totalTris: Int = 0
@@ -347,34 +349,25 @@ class GLTrackBatch {
                 }
             }
 
-            // Wide surrounding grass / terrain skirt fading smoothly out to rolling foothills
+            // Wide flat trackside apron (never rises/folds across tight corners!)
             for (side in floatArrayOf(-1f, 1f)) {
                 val rInner = if (showKerb) kw else rw
-                val out1 = bw + 28f
-                val out2 = bw + 125f
-                val hOut = 8.5f + sin(i * 0.055f + side) * 5.2f
+                val out1 = bw + 14f
                 val isGrav = (side < 0f && s0.curvature > 0.0085f) || (side > 0f && s0.curvature < -0.0085f)
                 val shoulderB = if (isGrav) gravel else grass
                 shoulderB.quad(
-                    s0.x + s0.nx * (side * rInner), s0.y - 0.01f, s0.z + s0.nz * (side * rInner), 0f, v0 * 2f,
-                    s0.x + s0.nx * (side * bw), s0.y - 0.01f, s0.z + s0.nz * (side * bw), 1f, v0 * 2f,
-                    s1.x + s1.nx * (side * bw), s1.y - 0.01f, s1.z + s1.nz * (side * bw), 1f, v1 * 2f,
-                    s1.x + s1.nx * (side * rInner), s1.y - 0.01f, s1.z + s1.nz * (side * rInner), 0f, v1 * 2f,
+                    s0.x + s0.nx * (side * rInner), s0.y - 0.015f, s0.z + s0.nz * (side * rInner), 0f, v0 * 2f,
+                    s0.x + s0.nx * (side * bw), s0.y - 0.015f, s0.z + s0.nz * (side * bw), 1f, v0 * 2f,
+                    s1.x + s1.nx * (side * bw), s1.y - 0.015f, s1.z + s1.nz * (side * bw), 1f, v1 * 2f,
+                    s1.x + s1.nx * (side * rInner), s1.y - 0.015f, s1.z + s1.nz * (side * rInner), 0f, v1 * 2f,
                     0f, 1f, 0f, 0.94f
                 )
                 grass.quad(
-                    s0.x + s0.nx * (side * bw), s0.y - 0.02f, s0.z + s0.nz * (side * bw), 0f, v0,
-                    s0.x + s0.nx * (side * out1), s0.y + 0.4f, s0.z + s0.nz * (side * out1), 2.5f, v0,
-                    s1.x + s1.nx * (side * out1), s1.y + 0.4f, s1.z + s1.nz * (side * out1), 2.5f, v1,
-                    s1.x + s1.nx * (side * bw), s1.y - 0.02f, s1.z + s1.nz * (side * bw), 0f, v1,
+                    s0.x + s0.nx * (side * bw), s0.y - 0.03f, s0.z + s0.nz * (side * bw), 0f, v0,
+                    s0.x + s0.nx * (side * out1), s0.y - 0.04f, s0.z + s0.nz * (side * out1), 1.5f, v0,
+                    s1.x + s1.nx * (side * out1), s1.y - 0.04f, s1.z + s1.nz * (side * out1), 1.5f, v1,
+                    s1.x + s1.nx * (side * bw), s1.y - 0.03f, s1.z + s1.nz * (side * bw), 0f, v1,
                     0f, 1f, 0f, 0.90f
-                )
-                grass.quad(
-                    s0.x + s0.nx * (side * out1), s0.y + 0.4f, s0.z + s0.nz * (side * out1), 0f, v0,
-                    s0.x + s0.nx * (side * out2), s0.y + hOut, s0.z + s0.nz * (side * out2), 6f, v0,
-                    s1.x + s1.nx * (side * out2), s1.y + hOut, s1.z + s1.nz * (side * out2), 6f, v1,
-                    s1.x + s1.nx * (side * out1), s1.y + 0.4f, s1.z + s1.nz * (side * out1), 0f, v1,
-                    -side * 0.12f, 0.99f, 0f, 0.85f
                 )
 
                 // 3D Concrete barrier wall + upper Armco lip (skip right pit entry/exit apron)
@@ -504,6 +497,48 @@ class GLTrackBatch {
             }
         }
 
+        // Wide world ground plane + distant panoramic mountain ring (guaranteed zero overlap with corners!)
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        for (s in sp) {
+            if (s.x < minX) minX = s.x; if (s.x > maxX) maxX = s.x
+            if (s.z < minZ) minZ = s.z; if (s.z > maxZ) maxZ = s.z
+            if (s.y < minY) minY = s.y
+        }
+        val midX = (minX + maxX) * 0.5f
+        val midZ = (minZ + maxZ) * 0.5f
+        val gExtent = 1100f
+        val gY = minY - 0.18f
+        val groundB = FloatVertBuilder(9 * 6)
+        groundB.quad(
+            midX - gExtent, gY, midZ - gExtent, 0f, 0f,
+            midX + gExtent, gY, midZ - gExtent, 44f, 0f,
+            midX + gExtent, gY, midZ + gExtent, 44f, 44f,
+            midX - gExtent, gY, midZ + gExtent, 0f, 44f,
+            0f, 1f, 0f, 0.90f
+        )
+        val mtnB = FloatVertBuilder(9 * 64 * 6)
+        val mSegs = 64
+        val mRad = 680f
+        val mStep = (2.0 * PI / mSegs).toFloat()
+        for (mi in 0 until mSegs) {
+            val a0 = mi * mStep; val a1 = a0 + mStep
+            val h0 = 38f + abs(sin(mi * 0.43f)) * 52f + abs(cos(mi * 0.21f)) * 28f
+            val h1 = 38f + abs(sin((mi + 1) * 0.43f)) * 52f + abs(cos((mi + 1) * 0.21f)) * 28f
+            val x0 = midX + sin(a0) * mRad; val z0 = midZ + cos(a0) * mRad
+            val x1 = midX + sin(a1) * mRad; val z1 = midZ + cos(a1) * mRad
+            val nx = -sin((a0 + a1) * 0.5f) * 0.9f
+            val nz = -cos((a0 + a1) * 0.5f) * 0.9f
+            mtnB.quad(
+                x0, gY, z0, 0f, 1f,
+                x1, gY, z1, 1f, 1f,
+                x1, gY + h1, z1, 1f, 0f,
+                x0, gY + h0, z0, 0f, 0f,
+                nx, 0.42f, nz, 0.85f
+            )
+        }
+
         roadMesh = road.upload()
         kerbMesh = kerb.upload()
         grassMesh = grass.upload()
@@ -517,11 +552,14 @@ class GLTrackBatch {
         trunkMesh = trunk.upload()
         metalMesh = metal.upload()
         sponsorMesh = sponsor.upload()
+        groundMesh = groundB.upload()
+        mountainMesh = mtnB.upload()
         for (i in 0 until 5) gantryBulbs[i] = bulbBuilders[i].upload()
 
         totalTris = listOfNotNull(
             roadMesh, kerbMesh, grassMesh, gravelMesh, barrierMesh, pitFloorMesh,
-            checkerMesh, grandstandMesh, crowdMesh, foliageMesh, trunkMesh, metalMesh, sponsorMesh
+            checkerMesh, grandstandMesh, crowdMesh, foliageMesh, trunkMesh, metalMesh, sponsorMesh,
+            groundMesh, mountainMesh
         ).sumOf { it.vertexCount / 3 } + gantryBulbs.sumOf { it.vertexCount / 3 }
     }
 
@@ -552,6 +590,8 @@ class GLTrackBatch {
         trunkMesh?.release(); trunkMesh = null
         metalMesh?.release(); metalMesh = null
         sponsorMesh?.release(); sponsorMesh = null
+        groundMesh?.release(); groundMesh = null
+        mountainMesh?.release(); mountainMesh = null
         for (i in gantryBulbs.indices) {
             gantryBulbs[i].release()
             gantryBulbs[i] = GLMesh(0, 0, 0)

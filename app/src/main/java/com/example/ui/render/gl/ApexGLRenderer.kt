@@ -470,11 +470,12 @@ class ApexGLRenderer(
         GLES30.glUniform1f(uPbrRough, 0.58f)
         trackBatch.kerbMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
 
-        // Mowed stadium grass & rolling foothills
+        // Mowed stadium grass apron + wide flat world ground plane
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures.grassId)
         GLES30.glUniform3f(uPbrBase, if (atm.isNight) 0.45f else 1f, if (atm.isNight) 0.52f else 1f, if (atm.isNight) 0.48f else 1f)
         GLES30.glUniform1f(uPbrRough, 0.92f)
         trackBatch.grassMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
+        trackBatch.groundMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
 
         // Gravel traps
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures.gravelId)
@@ -486,8 +487,10 @@ class ApexGLRenderer(
         GLES30.glUniform1f(uPbrRough, 0.72f)
         trackBatch.barrierMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
 
-        // Untextured architectural & nature props
+        // Untextured architectural, mountain ring & nature props
         GLES30.glUniform1i(uPbrHasTex, 0)
+        setColorVec3(uPbrBase, atm.hillFarArgb); GLES30.glUniform1f(uPbrRough, 0.95f); GLES30.glUniform1f(uPbrMetal, 0.0f)
+        trackBatch.mountainMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
         GLES30.glUniform3f(uPbrBase, 0.56f, 0.60f, 0.66f); GLES30.glUniform1f(uPbrRough, 0.75f); GLES30.glUniform1f(uPbrMetal, 0.1f)
         trackBatch.grandstandMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
 
