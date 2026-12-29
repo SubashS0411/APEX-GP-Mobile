@@ -164,7 +164,7 @@ object CarRenderer {
         if (distZ > 280f || distZ < 1.2f) return
 
         val carScale = proj.outScale
-        val carW = (1.98f * carScale).coerceIn(3f, 520f)
+        val carW = (2.00f * carScale).coerceIn(3f, 520f)
         val cx = proj.outX
         val groundY = proj.outY
         if (cx < -carW * 1.8f || cx > proj.halfW * 2f + carW * 1.8f) return
@@ -314,16 +314,17 @@ object CarRenderer {
         val focal = min(scope.size.width, scope.size.height) * 0.92f
         val pxPerMeter = focal / max(3.0f, zoomDist)
 
-        // Subtle studio turntable contact shadow
+        // Subtle studio turntable contact shadow grounded directly under tyre contact plane (y = 0)
+        val shadowY = centerY + pxPerMeter * (0.34f * cos(orbitPitch))
         scope.drawOval(
             Color(0xA6000000),
-            Offset(centerX - pxPerMeter * 1.48f, centerY - pxPerMeter * 0.48f),
-            Size(pxPerMeter * 2.96f, pxPerMeter * 1.15f)
+            Offset(centerX - pxPerMeter * 1.48f, shadowY - pxPerMeter * 0.56f),
+            Size(pxPerMeter * 2.96f, pxPerMeter * 1.12f)
         )
         scope.drawOval(
             Color(0xD8000000),
-            Offset(centerX - pxPerMeter * 1.05f, centerY - pxPerMeter * 0.28f),
-            Size(pxPerMeter * 2.10f, pxPerMeter * 0.68f)
+            Offset(centerX - pxPerMeter * 1.08f, shadowY - pxPerMeter * 0.34f),
+            Size(pxPerMeter * 2.16f, pxPerMeter * 0.68f)
         )
         statsOut[0] += 2; statsOut[1] += 4
 
@@ -405,7 +406,7 @@ object CarRenderer {
         val isHeroOrShowroom = isShowroom || lod == CarModel3D.LodLevel.LOD0_HERO
         val buf = if (isShowroom) showroomBuf else trackBuf
         val highTier = quality == GraphicsQuality.HIGH || quality == GraphicsQuality.ULTRA
-        val carbonShader = if (highTier && lod == CarModel3D.LodLevel.LOD0_HERO && scalePxPerMeter > 36f) {
+        val carbonShader = if (highTier && isHeroOrShowroom && scalePxPerMeter > 36f) {
             CarTextureAtlas.getCarbonShader()
         } else null
 

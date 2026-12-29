@@ -408,9 +408,9 @@ object CarModel3D {
                     mat = PartMat.CARBON,
                     ao = 0.66f
                 )
-                // Side sponsor panel clinging cleanly to outer sidepod curve
-                val spX0 = side * 0.785f
-                val spX1 = side * 0.69f
+                // Side sponsor panel clinging cleanly outside outer sidepod curve (zero skin clipping)
+                val spX0 = side * 0.812f
+                val spX1 = side * 0.672f
                 addQuad(
                     out,
                     spX0, 0.28f, 0.24f,
@@ -420,13 +420,13 @@ object CarModel3D {
                     side, 0.12f, 0f,
                     PartMat.SPONSOR_PANEL, 0.94f
                 )
-                // Swept racing accent slash along sidepod shoulder
+                // Swept racing accent slash proud of sidepod shoulder
                 addQuad(
                     out,
-                    side * 0.33f, 0.545f, 0.36f,
-                    side * 0.66f, 0.505f, 0.20f,
-                    side * 0.56f, 0.432f, -0.68f,
-                    side * 0.24f, 0.468f, -0.68f,
+                    side * 0.33f, 0.548f, 0.36f,
+                    side * 0.66f, 0.510f, 0.20f,
+                    side * 0.56f, 0.456f, -0.68f,
+                    side * 0.24f, 0.486f, -0.68f,
                     side * 0.28f, 0.95f, 0.06f,
                     PartMat.ACCENT, 0.96f
                 )
@@ -625,17 +625,29 @@ object CarModel3D {
         // Central swan-neck pylon supporting main plane
         addFin(out, 0f, 0.26f, -2.36f, 0.72f, -2.34f, 0.72f, -2.50f, 0.26f, -2.48f, 0.034f, PartMat.CARBON, 0.64f)
 
-        // Lower beam wing (twin curved elements in showroom, single in track hero)
+        // Lower twin-element beam wing (stacked lower + upper elements in showroom & hero)
         addSweptAirfoil(
             out, -0.44f, 0.44f,
             zLeadCenter = -2.28f, zLeadTip = -2.30f,
             zTrailCenter = -2.52f, zTrailTip = -2.54f,
-            yCenter = 0.38f, yTip = 0.40f,
-            camber = 0.028f, thick = 0.020f,
+            yCenter = 0.36f, yTip = 0.38f,
+            camber = 0.026f, thick = 0.018f,
             spanSegs = if (isShowroom) 12 else 1,
-            chordSegs = if (isShowroom) 4 else 1,
-            mat = PartMat.CARBON, ao = 0.58f
+            chordSegs = if (isShowroom) 3 else 1,
+            mat = PartMat.CARBON, ao = 0.56f
         )
+        if (isHero) {
+            addSweptAirfoil(
+                out, -0.45f, 0.45f,
+                zLeadCenter = -2.38f, zLeadTip = -2.40f,
+                zTrailCenter = -2.60f, zTrailTip = -2.61f,
+                yCenter = 0.445f, yTip = 0.46f,
+                camber = 0.024f, thick = 0.016f,
+                spanSegs = if (isShowroom) 12 else 1,
+                chordSegs = if (isShowroom) 3 else 1,
+                mat = PartMat.CARBON, ao = 0.64f
+            )
+        }
 
         // Curved carbon main plane
         addSweptAirfoil(
@@ -809,13 +821,22 @@ object CarModel3D {
                 val p10 = evalPt(r0, s + 1)
                 val p11 = evalPt(r1, s + 1)
                 val p01 = evalPt(r1, s)
-                // Smooth analytical outward normal pointing radially from ring spine
+                // Smooth analytical outward normal accounting for cross-section aspect ratio & flat underside
                 val angMid = ((s + 0.5f) * 2.0 * PI / segs).toFloat()
-                val nxRaw = cos(angMid)
-                val nyRaw = sin(angMid)
+                val cMid = cos(angMid)
+                val sMid = sin(angMid)
+                val rxMid = max(0.02f, (r0.rx + r1.rx) * 0.5f)
+                val ryBase = max(0.02f, (r0.ry + r1.ry) * 0.5f)
+                val flatMid = (r0.flatBot + r1.flatBot) * 0.5f
+                val ryMid = if (sMid < 0f) max(0.015f, ryBase * (1f - flatMid * 0.45f)) else ryBase
+                val nxRaw = cMid / rxMid
+                val nyRaw = sMid / ryMid
+                val xyLen = max(1e-4f, sqrt(nxRaw * nxRaw + nyRaw * nyRaw))
+                val nxXY = nxRaw / xyLen
+                val nyXY = nyRaw / xyLen
                 val nzRaw = slopeZ
-                val nLen = max(1e-4f, sqrt(nxRaw * nxRaw + nyRaw * nyRaw + nzRaw * nzRaw))
-                val nx = nxRaw / nLen; val ny = nyRaw / nLen; val nz = nzRaw / nLen
+                val nLen = max(1e-4f, sqrt(nxXY * nxXY + nyXY * nyXY + nzRaw * nzRaw))
+                val nx = nxXY / nLen; val ny = nyXY / nLen; val nz = nzRaw / nLen
                 // Baked vertical AO: undersides & undercuts receive realistic ambient darkening
                 val ao = (baseAo * (0.68f + (ny + 1f) * 0.17f)).coerceIn(0.26f, 1.0f)
                 out.add(

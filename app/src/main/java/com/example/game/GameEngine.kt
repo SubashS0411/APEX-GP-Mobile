@@ -395,9 +395,9 @@ class GameEngine(
         }
 
         camHeading = playerCar.heading
-        camX = playerCar.x - sin(camHeading) * 11.2f
-        camY = playerCar.y + 4.1f
-        camZ = playerCar.z - cos(camHeading) * 11.2f
+        camX = playerCar.x - sin(camHeading) * 8.8f
+        camY = playerCar.y + 2.55f
+        camZ = playerCar.z - cos(camHeading) * 8.8f
         camTrackIndex = playerCar.trackIndex
         audio.active = !isDemo
         pushHud()
@@ -427,9 +427,9 @@ class GameEngine(
             }
             if (::playerCar.isInitialized) {
                 camHeading = playerCar.heading
-                camX = playerCar.x - sin(camHeading) * 11.2f
-                camY = playerCar.y + 4.1f
-                camZ = playerCar.z - cos(camHeading) * 11.2f
+                camX = playerCar.x - sin(camHeading) * 8.8f
+                camY = playerCar.y + 2.55f
+                camZ = playerCar.z - cos(camHeading) * 8.8f
             }
         }
     }
@@ -464,9 +464,9 @@ class GameEngine(
         playerCar.bodyPitch = 0f; playerCar.bodyRoll = 0f; playerCar.surfaceShake = 0f
         playerCar.savePrev()
         camHeading = sp.heading
-        camX = sp.x - sin(camHeading) * 11.2f
-        camY = sp.y + 4.1f
-        camZ = sp.z - cos(camHeading) * 11.2f
+        camX = sp.x - sin(camHeading) * 8.8f
+        camY = sp.y + 2.55f
+        camZ = sp.z - cos(camHeading) * 8.8f
         camTrackIndex = sp.index
         camShake = 0f
         hasPrevSkid = false
