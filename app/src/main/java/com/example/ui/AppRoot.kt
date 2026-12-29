@@ -49,6 +49,9 @@ import com.example.ui.hud.PhotoModeOverlay
 import com.example.ui.hud.RaceHud
 import com.example.ui.hud.ReplayOverlay
 import com.example.ui.render.TrackRenderer
+import com.example.ui.render.gl.ApexGLRenderer
+import com.example.ui.render.gl.ApexGLView
+import com.example.ui.render.gl.supportsGlEs3
 import com.example.ui.screens.CareerHubScreen
 import com.example.ui.screens.CareerViewModel
 import com.example.ui.screens.GarageShowroomScreen
@@ -85,8 +88,19 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
 
     val renderer = remember { TrackRenderer() }
     val view = LocalView.current
+    val useGl3 = remember(view.context) { supportsGlEs3(view.context) }
+    val glRenderer = remember(useGl3) { if (useGl3) ApexGLRenderer(isShowroom = false) else null }
     val density = LocalDensity.current.density
-    SideEffect { vm.engine.perfMonitor.pixelRatio = density }
+    SideEffect {
+        vm.engine.perfMonitor.pixelRatio = density
+        glRenderer?.let {
+            it.engine = vm.engine
+            it.photoMode = photoMode
+            it.photoYaw = photoYaw
+            it.photoPitch = photoPitch
+            it.photoDist = photoDist
+        }
+    }
     val uiScope = rememberCoroutineScope()
     var frameNanos by remember { mutableLongStateOf(0L) }
     var steerLeftHeld by remember { mutableLongStateOf(0L) }
@@ -182,22 +196,29 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
                 } else false
             }
     ) {
-        // Live 3D-projected procedural track isolated in its own composable so frameNanos never recomposes AppRoot/HUD.
+        // Live hardware-accelerated OpenGL ES 3.0 3D PBR world (with safe 2D Canvas fallback)
         // Skip during LOADING so UI thread never races Dispatchers.Default texture pre-warming.
         if (screen != AppScreen.GARAGE_SHOWROOM && screen != AppScreen.LOADING) {
-            val leaderCode = hud.leaderboard.firstOrNull()?.code ?: "---"
-            LiveTrackCanvas(
-                renderer = renderer,
-                vm = vm,
-                frameNanosProvider = { frameNanos },
-                photoMode = photoMode,
-                photoYaw = photoYaw,
-                photoPitch = photoPitch,
-                photoDist = photoDist,
-                leaderCode = leaderCode,
-                lapNumber = hud.lap,
-                weather = hud.weather
-            )
+            if (glRenderer != null) {
+                ApexGLView(
+                    renderer = glRenderer,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                val leaderCode = hud.leaderboard.firstOrNull()?.code ?: "---"
+                LiveTrackCanvas(
+                    renderer = renderer,
+                    vm = vm,
+                    frameNanosProvider = { frameNanos },
+                    photoMode = photoMode,
+                    photoYaw = photoYaw,
+                    photoPitch = photoPitch,
+                    photoDist = photoDist,
+                    leaderCode = leaderCode,
+                    lapNumber = hud.lap,
+                    weather = hud.weather
+                )
+            }
         }
 
         if (photoMode) {

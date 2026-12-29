@@ -66,6 +66,9 @@ import com.example.ui.render.AtmosphereManager
 import com.example.ui.render.CarRenderer
 import com.example.ui.render.CarTextureAtlas
 import com.example.ui.render.SkyEnvironmentCache
+import com.example.ui.render.gl.ApexGLRenderer
+import com.example.ui.render.gl.ApexGLView
+import com.example.ui.render.gl.supportsGlEs3
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.BgCarbon
 import com.example.ui.theme.HairlineBorder
@@ -127,6 +130,9 @@ fun GarageShowroomScreen(
         onDispose { skyEnv.dispose() }
     }
     val statsOut = remember { IntArray(2) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val useGl3 = remember(ctx) { supportsGlEs3(ctx) }
+    val srGlRenderer = remember(useGl3) { if (useGl3) ApexGLRenderer(isShowroom = true) else null }
     val goldenAtm = remember {
         AtmosphereManager.resolve(CircuitLibrary.byRound(1).theme, TimeOfDayPreset.GOLDEN_HOUR)
     }
@@ -208,8 +214,30 @@ fun GarageShowroomScreen(
             .safeDrawingPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // Full-screen Studio Turntable Canvas
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        // Full-screen Studio Turntable (OpenGL ES 3.0 PBR by default, Canvas wireframe/fallback when toggled)
+        val steerVal = if (steerDemoOn) sin((frameNanos / 1_000_000_000f) * 2.1f) * 0.42f else 0f
+        if (srGlRenderer != null && !wireframeOn) {
+            androidx.compose.runtime.SideEffect {
+                srGlRenderer.srTeamId = activeMeta.teamId
+                srGlRenderer.srPrimaryArgb = activeMeta.primaryArgb
+                srGlRenderer.srAccentArgb = activeMeta.accentArgb
+                srGlRenderer.srHelmetArgb = activeMeta.helmetArgb
+                srGlRenderer.srCompoundArgb = compound.colorArgb
+                srGlRenderer.srOrbitYaw = orbitYaw
+                srGlRenderer.srOrbitPitch = orbitPitch
+                srGlRenderer.srZoomDist = zoomDist
+                srGlRenderer.srDrsOpen = drsAnim
+                srGlRenderer.srBrakeHeat = brakeAnim
+                srGlRenderer.srIsBraking = brakeOn
+                srGlRenderer.srWheelSpin = spinPhase
+                srGlRenderer.srSteerAngle = steerVal
+                srGlRenderer.srRainBlink = rainLightOn
+                srGlRenderer.srQuality = quality
+                if (srGlRenderer.srDrawOpsOut > 0) drawOps = srGlRenderer.srDrawOpsOut
+                if (srGlRenderer.srTriCountOut > 0) triCount = srGlRenderer.srTriCountOut
+            }
+            ApexGLView(renderer = srGlRenderer, modifier = Modifier.fillMaxSize())
+        } else Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             val cx = w * 0.5f
