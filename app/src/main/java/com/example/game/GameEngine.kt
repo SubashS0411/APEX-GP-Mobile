@@ -365,6 +365,8 @@ class GameEngine(
             car.angularVel = 0f; car.steerAngle = 0f
             car.throttleSmoothed = 0f
             car.bodyPitch = 0f; car.bodyRoll = 0f; car.surfaceShake = 0f
+            car.slopePitchRad = 0f; car.suspCompressionF = 0f; car.suspCompressionR = 0f
+            car.dirtyAirFactor = 0f; car.aquaplaneFactor = 0f; car.brakeTemp = 0.12f; car.windPushLat = 0f
             car.wheelSpin = 0f
             car.boostEnergy = 1f; car.boosting = false
             car.isBraking = false; car.isDrifting = false; car.drsActive = false
@@ -466,6 +468,8 @@ class GameEngine(
         playerCar.lastLongAccel = 0f; playerCar.lastLatAccel = 0f; playerCar.gear = 1
         playerCar.pitState = PitState.ON_TRACK; playerCar.pitTimerSec = 0f
         playerCar.bodyPitch = 0f; playerCar.bodyRoll = 0f; playerCar.surfaceShake = 0f
+        playerCar.slopePitchRad = 0f; playerCar.suspCompressionF = 0f; playerCar.suspCompressionR = 0f
+        playerCar.dirtyAirFactor = 0f; playerCar.aquaplaneFactor = 0f; playerCar.brakeTemp = 0.12f; playerCar.windPushLat = 0f
         playerCar.savePrev()
         camHeading = sp.heading
         camX = sp.x - sin(camHeading) * 8.8f
@@ -787,7 +791,22 @@ class GameEngine(
                 }
             }
             val carAssist = if (car.isPlayer) assistLevel else AssistLevel.MEDIUM
-            VehiclePhysics.step(car, track, physPhase, dt, weather.wetness, carAssist, handlingPreset, cars)
+            VehiclePhysics.step(
+                car = car,
+                track = track,
+                phase = physPhase,
+                dt = dt,
+                wetness = weather.wetness,
+                assist = carAssist,
+                preset = handlingPreset,
+                cars = cars,
+                airDensity = weather.airDensity,
+                trackTempC = weather.trackTempC,
+                rubberLevel = weather.rubberLevel,
+                racingLineWetness = weather.racingLineWetness,
+                windSpeedMs = weather.windSpeedMs,
+                windDirRad = weather.windDirRad
+            )
 
             if (!demoMode && !car.finished && physPhase != RacePhase.COUNTDOWN) {
                 val r0 = System.nanoTime()
@@ -894,12 +913,17 @@ class GameEngine(
             val heavyBraking = c.isBraking && c.speed > 26f
             val lockedWheel = c.lockupFront || c.lockupRear
             val cornerExitSlip = c.isDrifting || lockedWheel || (heavyBraking && abs(c.steerAngle) > 0.1f)
-            // Wet-track rooster-tail water spray behind slick/inter tyres
-            if (weather.wetness > 0.2f && c.speed > 18f && c.pitState != PitState.BOXED) {
-                val sprayLife = 0.28f + weather.wetness * 0.25f
-                val spraySize = 0.42f + weather.wetness * 0.36f
-                particles.emit(ParticleKind.SPRAY, rx + cosH * 0.85f, c.y + 0.3f, rz - sinH * 0.85f, -c.vx * 0.14f, 0.9f + weather.wetness * 0.9f, -c.vz * 0.14f, spraySize, sprayLife)
-                particles.emit(ParticleKind.SPRAY, rx - cosH * 0.85f, c.y + 0.3f, rz + sinH * 0.85f, -c.vx * 0.14f, 0.9f + weather.wetness * 0.9f, -c.vz * 0.14f, spraySize, sprayLife)
+            // Wet-track rooster-tail water spray behind slick/inter tyres (denser off-line & when aquaplaning)
+            if (weather.wetness > 0.18f && c.speed > 18f && c.pitState != PitState.BOXED) {
+                val offLine = ((abs(c.lateralOffset) - 2.0f) / 2.6f).coerceIn(0f, 1f)
+                val localWet = weather.racingLineWetness + (weather.wetness - weather.racingLineWetness) * offLine
+                val sprayBoost = localWet + c.aquaplaneFactor * 0.45f
+                if (sprayBoost > 0.18f) {
+                    val sprayLife = 0.28f + sprayBoost * 0.28f
+                    val spraySize = 0.40f + sprayBoost * 0.42f
+                    particles.emit(ParticleKind.SPRAY, rx + cosH * 0.85f, c.y + 0.3f, rz - sinH * 0.85f, -c.vx * 0.14f, 0.9f + sprayBoost * 1.1f, -c.vz * 0.14f, spraySize, sprayLife)
+                    particles.emit(ParticleKind.SPRAY, rx - cosH * 0.85f, c.y + 0.3f, rz + sinH * 0.85f, -c.vx * 0.14f, 0.9f + sprayBoost * 1.1f, -c.vz * 0.14f, spraySize, sprayLife)
+                }
             }
 
             // Dust clouds on grass, gravel & sand run-off areas
@@ -1133,7 +1157,7 @@ class GameEngine(
             camHeightSmoothed += (targetHeight - camHeightSmoothed) * camBlend
             val tx = px - sin(camHeading) * camDistSmoothed
             val tz = pz - cos(camHeading) * camDistSmoothed
-            val ty = py + camHeightSmoothed + playerCar.surfaceDisturbanceY * 0.35f
+            val ty = py + camHeightSmoothed + playerCar.surfaceDisturbanceY * 0.35f - playerCar.slopePitchRad * 2.2f
             val pSmooth = 1f - exp(-14.5f * dt)
             camX += (tx - camX) * pSmooth
             camY += (ty - camY) * pSmooth

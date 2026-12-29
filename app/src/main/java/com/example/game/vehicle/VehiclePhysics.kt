@@ -41,6 +41,7 @@ object VehiclePhysics {
     private val wLoads = FloatArray(4)
     private val wGrip = FloatArray(4)
     private val wRoll = FloatArray(4)
+    private val wWet = FloatArray(4)
     private val wFy = FloatArray(4)
     private val wFx = FloatArray(4)
     private val wAlpha = FloatArray(4)
@@ -72,7 +73,13 @@ object VehiclePhysics {
         wetness: Float = 0f,
         assist: AssistLevel = AssistLevel.EASY,
         preset: HandlingPreset = HandlingPreset.BALANCED,
-        cars: List<Vehicle>? = null
+        cars: List<Vehicle>? = null,
+        airDensity: Float = GameConfig.AIR_DENSITY,
+        trackTempC: Float = 36f,
+        rubberLevel: Float = 0.40f,
+        racingLineWetness: Float = wetness,
+        windSpeedMs: Float = 0f,
+        windDirRad: Float = 0f
     ) {
         if (phase == RacePhase.COUNTDOWN || car.pitState == PitState.BOXED) {
             car.vx = 0f; car.vz = 0f; car.forwardSpeed = 0f; car.lateralSpeed = 0f; car.speed = 0f
@@ -82,6 +89,8 @@ object VehiclePhysics {
             car.rpmFraction = ((car.rpm - GameConfig.RPM_IDLE) / (GameConfig.RPM_MAX - GameConfig.RPM_IDLE)).coerceIn(0f, 1f)
             car.gear = 1; car.boosting = false; car.isDrifting = false; car.drsActive = false
             car.lockupFront = false; car.lockupRear = false
+            car.dirtyAirFactor = 0f; car.aquaplaneFactor = 0f; car.windPushLat = 0f
+            car.brakeTemp = (car.brakeTemp - 0.08f * dt).coerceAtLeast(0.08f)
             updateTelemetryZeroed(car)
             return
         }
@@ -100,8 +109,9 @@ object VehiclePhysics {
         var yaw = car.angularVel
         val speedAbs = hypot(fwd.toDouble(), lat.toDouble()).toFloat()
 
-        // Slipstream check against cars directly ahead on track (no allocations)
+        // Slipstream tow (drag reduction) + dirty-air turbulent wake (front downforce loss)
         var slipstreamBonus = 0f
+        var dirtyAir = 0f
         car.slipstreamActive = false
         if (cars != null && speedAbs > 30f) {
             val tLen = track.totalLength
@@ -111,19 +121,29 @@ object VehiclePhysics {
                 var ds = other.trackS - car.trackS
                 if (ds < -tLen * 0.5f) ds += tLen
                 if (ds > tLen * 0.5f) ds -= tLen
-                if (ds in 5f..GameConfig.SLIPSTREAM_MAX_DIST && abs(other.lateralOffset - car.lateralOffset) < 2.6f) {
+                val latDiff = abs(other.lateralOffset - car.lateralOffset)
+                if (ds in 5f..GameConfig.SLIPSTREAM_MAX_DIST && latDiff < 2.6f) {
                     val frac = 1f - (ds / GameConfig.SLIPSTREAM_MAX_DIST)
                     slipstreamBonus = max(slipstreamBonus, GameConfig.SLIPSTREAM_DRAG_REDUCTION * frac)
                     car.slipstreamActive = true
                 }
+                if (ds in 4f..24f && latDiff < 2.4f) {
+                    val wakeFrac = (1f - (ds - 4f) / 20f).coerceIn(0f, 1f)
+                    dirtyAir = max(dirtyAir, wakeFrac * (1f - latDiff / 2.4f * 0.45f))
+                }
             }
         }
+        car.dirtyAirFactor = dirtyAir
 
-        // Per-wheel surface lookup (allows left side on grass while right side stays on asphalt!)
+        // Per-wheel surface lookup + local wetness (drier racing line vs damp off-line & micro-puddles)
         var avgSurfRoll = 0f
         var avgSurfShake = 0f
         var maxSurfShake = 0f
+        var avgLocalWet = 0f
+        val nSamples = track.samples.size
         val curSp = track.samples[car.trackIndex]
+        val lineWet = racingLineWetness.coerceIn(0f, wetness)
+        val puddleWave = abs(sin(car.trackS * 0.047f))
         for (w in 0 until 4) {
             val wx = car.x + cosH * wheelSurfaceOffsetsX[w] + sinH * wheelSurfaceOffsetsZ[w]
             val wz = car.z - sinH * wheelSurfaceOffsetsX[w] + cosH * wheelSurfaceOffsetsZ[w]
@@ -131,7 +151,20 @@ object VehiclePhysics {
             val dz = wz - curSp.z
             val wLat = dx * curSp.nx + dz * curSp.nz
             val wSurf = track.classifySurface(wLat, curSp.curvature, curSp.t)
-            val gripVal = surfaceGripWithBlend(wLat, curSp.curvature, curSp.t, wSurf)
+            var gripVal = surfaceGripWithBlend(wLat, curSp.curvature, curSp.t, wSurf)
+            // Real painted kerbs become notably slicker in wet conditions
+            if (wSurf == SurfaceType.KERB && wetness > 0.1f) {
+                gripVal *= (1f - wetness * 0.22f)
+            }
+            // Wet-line vs off-line + deterministic standing water micro-puddles outside racing line
+            val offLineBlend = ((abs(wLat) - 2.0f) / 2.6f).coerceIn(0f, 1f)
+            val puddleAdd = if (wetness > 0.35f && offLineBlend > 0.25f && puddleWave > 0.78f) {
+                (wetness - 0.35f) * 0.30f * offLineBlend
+            } else 0f
+            val localWet = (lineWet + (wetness - lineWet) * offLineBlend + puddleAdd).coerceIn(0f, 1f)
+            wWet[w] = localWet
+            avgLocalWet += localWet * 0.25f
+
             val rollVal = surfaceRollingResistance(wSurf)
             val shVal = surfaceShake(wSurf)
             wGrip[w] = gripVal
@@ -142,16 +175,26 @@ object VehiclePhysics {
             if (shVal > maxSurfShake) maxSurfShake = shVal
         }
 
-        // Tyre wear & wet-vs-dry compound grip
+        // Tyre wear & wet-vs-dry compound grip + track temperature & rubbering-in evolution
         val wearRate = when {
             car.tyreCompound == TyreCompound.SLICK -> GameConfig.SLICK_WEAR_RATE
-            wetness < 0.2f -> GameConfig.INTER_DRY_WEAR_RATE
+            avgLocalWet < 0.2f -> GameConfig.INTER_DRY_WEAR_RATE
             else -> GameConfig.INTER_WET_WEAR_RATE
         }
         if (abs(fwd) > 8f && car.pitState == PitState.ON_TRACK) {
             car.tyreWear = (car.tyreWear + wearRate * (0.5f + abs(lat) * 0.06f) * safeDt).coerceIn(0f, 1f)
         }
-        val compoundGrip = PitLaneSystem.tyreGripMultiplier(car.tyreCompound, wetness, car.tyreWear)
+        val optTempC = if (car.tyreCompound == TyreCompound.SLICK) 36f else 20f
+        val tempGripMult = (1f - abs(trackTempC - optTempC) * 0.0016f).coerceIn(0.955f, 1.015f)
+        val rubberGripMult = (1f + (rubberLevel.coerceIn(0f, 1f) - 0.40f) * 0.05f).coerceIn(0.985f, 1.03f)
+        val aquaStartMs = if (car.tyreCompound == TyreCompound.SLICK) 48f else 66f
+        val aquaIntensity = if (avgLocalWet > 0.35f && abs(fwd) > aquaStartMs) {
+            (((avgLocalWet - 0.35f) / 0.65f) * ((abs(fwd) - aquaStartMs) / 28f)).coerceIn(0f, 1f)
+        } else 0f
+        car.aquaplaneFactor = aquaIntensity
+        val aquaGripMult = 1f - aquaIntensity * (if (car.tyreCompound == TyreCompound.SLICK) 0.22f else 0.09f)
+        val compoundGrip = PitLaneSystem.tyreGripMultiplier(car.tyreCompound, avgLocalWet, car.tyreWear) *
+            tempGripMult * rubberGripMult * aquaGripMult
         val assistGrip = if (car.isPlayer) assist.gripHelp else 1.0f
 
         // ERS / Boost energy
@@ -252,15 +295,40 @@ object VehiclePhysics {
         } else engineRpm
         car.rpmFraction = ((car.rpm - GameConfig.RPM_IDLE) / (GameConfig.RPM_MAX - GameConfig.RPM_IDLE)).coerceIn(0f, 1f)
 
-        // Aero drag, downforce & weight transfer
+        // Elevation slope gravity & vertical crest/compression load from track profile
+        val prevSp = track.samples[(car.trackIndex - 2 + nSamples) % nSamples]
+        val nextSp = track.samples[(car.trackIndex + 2) % nSamples]
+        val dsSpan = max(4f, (track.totalLength / nSamples) * 2f)
+        val trackPitch = atan2(nextSp.y - prevSp.y, dsSpan * 2f).coerceIn(-0.18f, 0.18f)
+        val headingAlign = cos(track.wrapAngle(car.heading - curSp.heading))
+        val effSlopePitch = trackPitch * headingAlign
+        car.slopePitchRad += (effSlopePitch - car.slopePitchRad) * min(1f, 8f * safeDt)
+        val fSlopeLong = -mass * GameConfig.GRAVITY * sin(effSlopePitch)
+        val d2y = (nextSp.y - 2f * curSp.y + prevSp.y) / (dsSpan * dsSpan)
+        val fCrestVert = (mass * fwd * fwd * d2y).coerceIn(-2200f, 2400f)
+
+        // Relative airspeed with headwind/tailwind, crosswind gusts & air density
+        val wxWind = sin(windDirRad) * windSpeedMs
+        val wzWind = cos(windDirRad) * windSpeedMs
+        val windFwd = wxWind * sinH + wzWind * cosH
+        val windLat = wxWind * cosH - wzWind * sinH
+        val airFwd = if (windSpeedMs > 0.01f && speedAbs > 1.0f) fwd - windFwd else fwd
+        val airLat = if (windSpeedMs > 0.01f && speedAbs > 2.0f) lat - windLat else 0f
+        val rhoScale = (airDensity / GameConfig.AIR_DENSITY).coerceIn(0.90f, 1.08f)
+
+        // Aero drag, downforce (with dirty-air front wake loss), crosswind push & weight transfer
         val drsDrag = if (car.drsActive) GameConfig.DRS_DRAG_MULT else 1f
         val drsDf = if (car.drsActive) GameConfig.DRS_DOWNFORCE_MULT else 1f
-        val hydroDrag = 1f + wetness * 0.14f
-        val dragCoeff = GameConfig.AERO_DRAG_COEFF * drsDrag * (1f - slipstreamBonus) * hydroDrag
-        val fDrag = dragCoeff * fwd * abs(fwd)
-        val fDownTotal = GameConfig.AERO_DOWNFORCE_COEFF * preset.downforceMult * up.downforceMult * drsDf * fwd * fwd
-        val fDownFront = fDownTotal * GameConfig.AERO_FRONT_BALANCE
-        val fDownRear = fDownTotal * (1f - GameConfig.AERO_FRONT_BALANCE)
+        val hydroDrag = 1f + avgLocalWet * 0.14f + aquaIntensity * 0.10f
+        val dragCoeff = GameConfig.AERO_DRAG_COEFF * rhoScale * drsDrag * (1f - slipstreamBonus) * hydroDrag
+        val fDrag = dragCoeff * airFwd * abs(airFwd)
+        val fDownTotal = GameConfig.AERO_DOWNFORCE_COEFF * rhoScale * preset.downforceMult * up.downforceMult * drsDf * airFwd * airFwd
+        val fDownFront = fDownTotal * GameConfig.AERO_FRONT_BALANCE * (1f - dirtyAir * 0.16f)
+        val fDownRear = fDownTotal * (1f - GameConfig.AERO_FRONT_BALANCE) * (1f - dirtyAir * 0.05f)
+        val fCrossWind = if (windSpeedMs > 0.01f && speedAbs > 12f) {
+            (-0.32f * rhoScale * airLat * abs(airLat)).coerceIn(-650f, 650f)
+        } else 0f
+        car.windPushLat = fCrossWind
 
         // Longitudinal & lateral weight transfer from previous step accelerations (clamped safely)
         val prevAx = car.lastLongAccel.coerceIn(-38f, 22f)
@@ -268,14 +336,25 @@ object VehiclePhysics {
         val dFzLong = (mass * prevAx * GameConfig.COG_HEIGHT / GameConfig.WHEELBASE).coerceIn(-2200f, 2200f)
         val dFzLat = (mass * prevAy * GameConfig.COG_HEIGHT / GameConfig.TRACK_WIDTH).coerceIn(-1800f, 1800f)
 
-        val fzFrontTotal = (mass * GameConfig.GRAVITY * GameConfig.STATIC_FRONT_SPLIT + fDownFront - dFzLong).coerceAtLeast(800f)
-        val fzRearTotal = (mass * GameConfig.GRAVITY * (1f - GameConfig.STATIC_FRONT_SPLIT) + fDownRear + dFzLong).coerceAtLeast(800f)
+        val fzFrontTotal = (mass * GameConfig.GRAVITY * GameConfig.STATIC_FRONT_SPLIT + fDownFront + fCrestVert * 0.46f - dFzLong).coerceAtLeast(800f)
+        val fzRearTotal = (mass * GameConfig.GRAVITY * (1f - GameConfig.STATIC_FRONT_SPLIT) + fDownRear + fCrestVert * 0.54f + dFzLong).coerceAtLeast(800f)
         val dFzLatF = dFzLat * 0.46f
         val dFzLatR = dFzLat * 0.54f
         wLoads[0] = (fzFrontTotal * 0.5f + dFzLatF).coerceAtLeast(250f) // FL (outside loaded on right turn)
         wLoads[1] = (fzFrontTotal * 0.5f - dFzLatF).coerceAtLeast(250f) // FR
         wLoads[2] = (fzRearTotal * 0.5f + dFzLatR).coerceAtLeast(250f)  // RL
         wLoads[3] = (fzRearTotal * 0.5f - dFzLatR).coerceAtLeast(250f)  // RR
+
+        // Smooth front/rear visual suspension compression (downforce squat + crest unload + brake dive)
+        val tgtCompF = ((fzFrontTotal - 3600f) / 11000f).coerceIn(-0.04f, 0.055f)
+        val tgtCompR = ((fzRearTotal - 4200f) / 12000f).coerceIn(-0.04f, 0.055f)
+        car.suspCompressionF += (tgtCompF - car.suspCompressionF) * min(1f, 14f * safeDt)
+        car.suspCompressionR += (tgtCompR - car.suspCompressionR) * min(1f, 14f * safeDt)
+
+        // Thermal carbon-ceramic brake disc heating & airflow/rain cooling
+        val brakeHeatIn = if (car.isBraking && fwd > 6f) tgtBrk * (fwd / 85f) * 2.4f else 0f
+        val brakeCool = (0.14f + abs(airFwd) * 0.0085f) * (1f + avgLocalWet * 0.85f) * car.brakeTemp
+        car.brakeTemp = (car.brakeTemp + (brakeHeatIn - brakeCool) * safeDt).coerceIn(0.06f, 1f)
 
         // Drivetrain torque -> rear wheel drive force (+ ERS boost + engine braking + rev limiter)
         val rpmNorm = ((car.rpm - GameConfig.RPM_IDLE) / (GameConfig.RPM_MAX - GameConfig.RPM_IDLE)).coerceIn(0f, 1f)
@@ -326,9 +405,9 @@ object VehiclePhysics {
         }
         val extraTurfDrag = offTrackWheelDrag * fwd * abs(fwd) * 0.25f
 
-        var sumFx = -fDrag - extraTurfDrag - mass * GameConfig.GRAVITY * avgSurfRoll * sign(fwd) * min(1f, abs(fwd) / 2.5f) + reverseKick
-        var sumFy = 0f
-        var sumMz = 0f
+        var sumFx = -fDrag - extraTurfDrag + fSlopeLong - mass * GameConfig.GRAVITY * avgSurfRoll * sign(fwd) * min(1f, abs(fwd) / 2.5f) + reverseKick
+        var sumFy = fCrossWind
+        var sumMz = -fCrossWind * 0.22f // subtle weathercock torque on tall rear aero & shark fin
         var lockedF = false
         var lockedR = false
         var maxGripUse = 0f

@@ -90,7 +90,8 @@ object TrackPropsRenderer {
         lapLabel: String,
         statsOut: IntArray,
         fogDensity: Float = 0.0068f,
-        filterMode: Int = FILTER_ALL
+        filterMode: Int = FILTER_ALL,
+        windSpeedMs: Float = 2.4f
     ) {
         val buckets = track.sceneryBySample
         if (idx !in buckets.indices || buckets[idx].isEmpty()) return
@@ -110,7 +111,8 @@ object TrackPropsRenderer {
                 lapLabel = lapLabel,
                 statsOut = statsOut,
                 fogDensity = fogDensity,
-                filterMode = filterMode
+                filterMode = filterMode,
+                windSpeedMs = windSpeedMs
             )
         }
     }
@@ -130,7 +132,8 @@ object TrackPropsRenderer {
         lapLabel: String,
         statsOut: IntArray,
         fogDensity: Float = 0.0068f,
-        filterMode: Int = FILTER_ALL
+        filterMode: Int = FILTER_ALL,
+        windSpeedMs: Float = 2.4f
     ) {
         val buckets = track.sceneryBySample
         if (idx !in buckets.indices) return
@@ -172,7 +175,7 @@ object TrackPropsRenderer {
             if (px < -cullMargin || px > proj.halfW * 2f + cullMargin) continue
 
             val fogAmt = SkyEnvironmentCache.expFogFactor(proj.outCamZ, fogDensity)
-            drawSinglePropNative(nc, ns, p, px, py, s, atm, sponsors, quality, phase, lights, timeSec, leaderLabel, lapLabel, statsOut, fogAmt)
+            drawSinglePropNative(nc, ns, p, px, py, s, atm, sponsors, quality, phase, lights, timeSec, leaderLabel, lapLabel, statsOut, fogAmt, windSpeedMs)
         }
     }
 
@@ -181,8 +184,11 @@ object TrackPropsRenderer {
         atm: AtmosphereProfile, sponsors: List<Long>, quality: GraphicsQuality,
         phase: RacePhase, lights: Int, timeSec: Float,
         leaderLabel: String, lapLabel: String, statsOut: IntArray,
-        fogAmt: Float
+        fogAmt: Float,
+        windSpeedMs: Float
     ) {
+        val windAmp = (0.55f + windSpeedMs * 0.22f).coerceIn(0.55f, 2.8f)
+        val windFreq = (1.0f + windSpeedMs * 0.09f).coerceIn(1.0f, 2.2f)
         val triPath = ns.triPath
         val flagPath = ns.flagPath
         val conePath = ns.conePath
@@ -197,7 +203,7 @@ object TrackPropsRenderer {
             SceneryKind.TREE_PINE -> {
                 val h = (9.2f * p.scale * s).coerceIn(4f, 240f)
                 val w = h * 0.56f
-                val sway = if (quality != GraphicsQuality.LOW && s > 0.35f) sin(timeSec * 1.4f + p.sampleIndex) * (w * 0.06f) else 0f
+                val sway = if (quality != GraphicsQuality.LOW && s > 0.35f) sin(timeSec * 1.4f * windFreq + p.sampleIndex) * (w * 0.06f * windAmp) else 0f
                 propFillPaint.color = 0x38000000
                 ovalRect.set(px - w * 0.5f, py - h * 0.06f, px + w * 0.5f, py + h * 0.08f)
                 nc.drawOval(ovalRect, propFillPaint)
@@ -225,7 +231,7 @@ object TrackPropsRenderer {
             SceneryKind.TREE_OAK -> {
                 val h = (7.8f * p.scale * s).coerceIn(4f, 210f)
                 val w = h * 0.72f
-                val sway = if (quality != GraphicsQuality.LOW && s > 0.35f) sin(timeSec * 1.25f + p.sampleIndex * 0.7f) * (w * 0.05f) else 0f
+                val sway = if (quality != GraphicsQuality.LOW && s > 0.35f) sin(timeSec * 1.25f * windFreq + p.sampleIndex * 0.7f) * (w * 0.05f * windAmp) else 0f
                 propFillPaint.color = 0x38000000
                 ovalRect.set(px - w * 0.48f, py - h * 0.07f, px + w * 0.48f, py + h * 0.09f)
                 nc.drawOval(ovalRect, propFillPaint)
@@ -243,7 +249,7 @@ object TrackPropsRenderer {
             SceneryKind.TREE_CYPRESS -> {
                 val h = (10.5f * p.scale * s).coerceIn(5f, 260f)
                 val w = h * 0.24f
-                val sway = if (quality != GraphicsQuality.LOW && s > 0.35f) sin(timeSec * 1.6f + p.sampleIndex * 1.1f) * (w * 0.16f) else 0f
+                val sway = if (quality != GraphicsQuality.LOW && s > 0.35f) sin(timeSec * 1.6f * windFreq + p.sampleIndex * 1.1f) * (w * 0.16f * windAmp) else 0f
                 propFillPaint.color = 0x34000000
                 ovalRect.set(px - w * 0.7f, py - h * 0.05f, px + w * 0.7f, py + h * 0.07f)
                 nc.drawOval(ovalRect, propFillPaint)

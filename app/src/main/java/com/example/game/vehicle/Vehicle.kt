@@ -49,6 +49,13 @@ class Vehicle(
     var wheelSpin = 0f
     var bodyPitch = 0f
     var bodyRoll = 0f
+    var slopePitchRad = 0f
+    var suspCompressionF = 0f
+    var suspCompressionR = 0f
+    var dirtyAirFactor = 0f
+    var aquaplaneFactor = 0f
+    var brakeTemp = 0.12f
+    var windPushLat = 0f
     var steerSmoothed = 0f
     var shiftCooldownSec = 0f
     var slipstreamActive = false

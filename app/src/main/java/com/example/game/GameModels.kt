@@ -263,7 +263,14 @@ data class WeatherSnapshot(
     val rainIntensity: Float = 0f,
     val wetness: Float = 0f,
     val forecastText: String = "CLEAR",
-    val recommendedCompound: TyreCompound = TyreCompound.SLICK
+    val recommendedCompound: TyreCompound = TyreCompound.SLICK,
+    val airTempC: Float = 24f,
+    val trackTempC: Float = 36f,
+    val windSpeedMs: Float = 2.4f,
+    val windDirRad: Float = 0.6f,
+    val airDensity: Float = GameConfig.AIR_DENSITY,
+    val rubberLevel: Float = 0.40f,
+    val racingLineWetness: Float = 0f
 )
 
 @Immutable
