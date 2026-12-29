@@ -28,27 +28,21 @@ import kotlin.math.sin
  * with zero per-prop drawIntoCanvas wrappers, zero Brush allocations, and zero steady-state GC.
  */
 object TrackPropsRenderer {
-    private val triPath = Path()
-    private val flagPath = Path()
-    private val conePath = Path()
-    private val ovalRect = RectF()
-    private val srcRect = Rect()
-    private val dstRect = Rect()
-    private val crowdPaletteRgb = intArrayOf(
-        0xE11D2E, 0x00E5FF, 0xFACC15, 0xF8FAFC, 0x22C55E, 0xFB923C, 0x9333EA
-    )
-    private val crowdPaletteArgb = IntArray(crowdPaletteRgb.size) { (0xFF shl 24) or crowdPaletteRgb[it] }
-    private val crowdPaletteAlpha85 = IntArray(crowdPaletteRgb.size) { (0xD9 shl 24) or crowdPaletteRgb[it] }
-    private val propFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val propStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val signPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    }
-    private const val FLOOD_BRUSH_RADIUS = 100f
-    private val floodGlowPaint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private class NativeState {
+        val triPath = Path()
+        val flagPath = Path()
+        val conePath = Path()
+        val ovalRect = RectF()
+        val srcRect = Rect()
+        val dstRect = Rect()
+        val propFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val propStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        val signPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val floodGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             shader = RadialGradient(
                 0f,
@@ -60,6 +54,14 @@ object TrackPropsRenderer {
             )
         }
     }
+
+    private const val FLOOD_BRUSH_RADIUS = 100f
+    private val nativeState by lazy { NativeState() }
+    private val crowdPaletteRgb = intArrayOf(
+        0xE11D2E, 0x00E5FF, 0xFACC15, 0xF8FAFC, 0x22C55E, 0xFB923C, 0x9333EA
+    )
+    private val crowdPaletteArgb = IntArray(crowdPaletteRgb.size) { (0xFF shl 24) or crowdPaletteRgb[it] }
+    private val crowdPaletteAlpha85 = IntArray(crowdPaletteRgb.size) { (0xD9 shl 24) or crowdPaletteRgb[it] }
     private val crowdRowDayInt = 0xFF475569.toInt()
     private val crowdRowNightInt = 0xC6334155.toInt()
 
@@ -135,6 +137,7 @@ object TrackPropsRenderer {
         val bucket = buckets[idx]
         if (bucket.isEmpty()) return
         val treeStride = quality.treeStride
+        val ns = nativeState
         for (pIndex in bucket.indices) {
             val p = bucket[pIndex]
             if (filterMode != FILTER_ALL) {
@@ -169,17 +172,27 @@ object TrackPropsRenderer {
             if (px < -cullMargin || px > proj.halfW * 2f + cullMargin) continue
 
             val fogAmt = SkyEnvironmentCache.expFogFactor(proj.outCamZ, fogDensity)
-            drawSinglePropNative(nc, p, px, py, s, atm, sponsors, quality, phase, lights, timeSec, leaderLabel, lapLabel, statsOut, fogAmt)
+            drawSinglePropNative(nc, ns, p, px, py, s, atm, sponsors, quality, phase, lights, timeSec, leaderLabel, lapLabel, statsOut, fogAmt)
         }
     }
 
     private fun drawSinglePropNative(
-        nc: Canvas, p: SceneryProp, px: Float, py: Float, s: Float,
+        nc: Canvas, ns: NativeState, p: SceneryProp, px: Float, py: Float, s: Float,
         atm: AtmosphereProfile, sponsors: List<Long>, quality: GraphicsQuality,
         phase: RacePhase, lights: Int, timeSec: Float,
         leaderLabel: String, lapLabel: String, statsOut: IntArray,
         fogAmt: Float
     ) {
+        val triPath = ns.triPath
+        val flagPath = ns.flagPath
+        val conePath = ns.conePath
+        val ovalRect = ns.ovalRect
+        val srcRect = ns.srcRect
+        val dstRect = ns.dstRect
+        val propFillPaint = ns.propFillPaint
+        val propStrokePaint = ns.propStrokePaint
+        val signPaint = ns.signPaint
+        val floodGlowPaint = ns.floodGlowPaint
         when (p.kind) {
             SceneryKind.TREE_PINE -> {
                 val h = (9.2f * p.scale * s).coerceIn(4f, 240f)

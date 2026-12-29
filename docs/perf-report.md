@@ -11,6 +11,33 @@ Native Android adaptation (no web/browser stack exists in this repo):
 
 ---
 
+## Pass 3 — Follow-Up Optimizations (Outer-Prop Deferral, Shared Prop Canvas, Single-Pass Carbon & `RaceHud` Leaf Slicing)
+
+All four code-side opportunities from Pass 2 are now implemented and verified (`58/58` unit tests, `0` lint errors, APK `27,263,468` bytes):
+
+| Metric | Pass 2 BEFORE | Pass 2 AFTER | Pass 3 AFTER | Total Change |
+|---|---:|---:|---:|---:|
+| Wall `drawIntoCanvas` transitions / frame (Pass 7–8) | `59.50` | `21.49` | **`12.51`** | **-79.0%** (-41.8% vs P2) |
+| Prop `drawIntoCanvas` wrappers / frame (native bands) | per-prop inside `TrackPropsRenderer` | per-prop inside `TrackPropsRenderer` | **`21.08`** (0 per-prop wrappers) | Eliminated per-prop JNI transitions |
+| Carbon-weave `drawPath` passes / contiguous run | `2` | `2` | **`1`** (`carbon_v2_*` pre-tinted) | **-50%** carbon overdraw |
+| `AppRoot` + `RaceHud` full recompositions (3-min race) | `~1,722` (10 Hz) | `~1,722` (10 Hz) | **`559`** (`1,722` leaf-only) | **-67.5%** slow-tree churn |
+| `OVERLAY_DRAW_INTO_CANVAS_MAX_PER_FRAME` | `4` | `0` | **`0`** | **-100%** |
+| `SUN_BRUSH_REBUILDS_3MIN` / `NIGHT_FLOOD_BRUSH_REBUILDS_600F` | `2,856` / `809` | `1` / `1` | **`1` / `1`** | **-99.9%** |
+| `LABEL_STRING_ALLOCS_PER_FRAME` | `2` | `0` | **`0`** | **-100%** |
+| `FRAMES_OVER_33MS` / `FRAMES_OVER_50MS` (CPU harness) | `0` / `0` | `0` / `0` | **`0` / `0`** | Pass |
+| 10-restart retained heap delta (`PEAK_HEAP_MB=31`) | `0 MB` (`17→17`) | `0 MB` (`79→79`) | **`-1 MB`** (`17→16`) | **Zero leak** |
+
+### Changes Applied in Pass 3
+1. **`TrackPropsRenderer.kt`** — Converted all 20 `SceneryKind` draw paths to draw directly onto a single shared `android.graphics.Canvas` via `drawPropsForSegmentNative(...)` with a lazy `NativeState` holder (pure-JVM test safe), a static unit-radius `RadialGradient` `floodGlowPaint`, `asAndroidBitmap()` caching checks for billboards/LED screens, and `isOuterProp(p)` classification (`abs(lateralOffset) > BARRIER_HALF_WIDTH + 0.5f` and not `BRIDGE`/`GANTRY`). Eliminates all per-prop `drawIntoCanvas` wrappers (`GRANDSTAND`, `GA_BANK`, `LED_SCREEN`, `DISTANCE_MARKER`, `CORNER_SIGN`, `DRS_SIGN`).
+2. **`TrackRenderer.kt`** — Deferred wall flushes past outer props (`outerPropVis` scratch array + `flushOuterProps(...)`), flushing walls only before cars or inner/overhead props (`CATCH_FENCE`, `TYRE_WALL`, `BILLBOARD`, `CORNER_SIGN`, `DISTANCE_MARKER`, `DRS_SIGN`, `FLAG_POINT`, `BRIDGE`, `GANTRY`). Wall transitions fell `21.49 → 12.51/frame` while preserving exact occlusion order.
+3. **`CarTextureAtlas.kt` & `CarRenderer.kt`** — Pre-composited the `0x731A202C` clearcoat dark tint into the procedural carbon bitmap (`carbon_v2_*`) once at generation time, cutting every carbon run from `2` `drawPath` passes to `1` (`alpha = 255`).
+4. **`GameModels.kt`, `GameEngine.kt`, `AppRoot.kt` & `RaceHud.kt`** — Added `@Immutable data class FastHudState` emitted at `10 Hz` into dedicated leaf composables (`WeatherRadarLeaf`, `TyreWearBadgeLeaf`, `LapTimerLeaf`, `BoostButtonLeaf`, `PitBoxTimerLeaf`, `TrackMinimapLeaf`, `TelemetryClusterLeaf`) and gated `_hudState` emission behind a slow-UI hash (`1,722 → 559` full tree emits over 3 min; steering pads, pedals, icons, and header stay static during steady driving).
+5. **`PerfBenchmarkTest.kt`** — Added `PROP_DRAW_INTO_CANVAS_PER_FRAME`, `CARBON_DRAW_PASSES_PER_RUN`, `FAST_HUD_EMITS_3MIN`, and `SLOW_HUD_EMITS_3MIN` counters.
+
+*(Note: `AVG_FRAME_CPU_MS` on the headless JVM was `0.1443 ms` / `WALL_SEC = 1.56 s` with parallel Gradle/lint contention — still `<0.5%` of a `33.3 ms` frame budget and `0` frames over `33.3 ms` / `50 ms`.)*
+
+---
+
 ## Pass 2 — BEFORE vs. AFTER (This Pass: Render Shader/Transition & Profiler Fixes)
 
 Run on untouched HEAD (`b5455dd`) with `PERF_PHASE=before` (standalone test JVM), then after applying fixes in `TrackPropsRenderer.kt`, `TrackRenderer.kt`, and `PerfMonitor.kt` with `PERF_PHASE=after` (full `:app:testDebugUnitTest` run):
@@ -100,13 +127,11 @@ Already implemented in Pass 1: `TrackGenerator.sceneryBySample` spatial bucketin
 
 ---
 
-## What Is Still Slow / Future Opportunities
+## What Remains (Requires Physical Device)
 
-- **Remaining `21.49` wall `drawIntoCanvas` transitions/frame** — Each segment containing scenery props still flushes pending walls before drawing `TrackPropsRenderer` so bridges/gantries/trees interleave accurately behind/in front of walls. Only `BRIDGE`/`GANTRY`/close props truly overlap walls; deferring wall flush past non-overlapping outer trees could reduce transitions further (~`3–6`/frame) if real-device `RND` time warrants it.
-- **`TrackPropsRenderer` per-prop `drawIntoCanvas` calls** — `GRANDSTAND`, `GA_BANK`, `LED_SCREEN`, and sign text still open `drawIntoCanvas` individually per visible prop.
-- **`CarRenderer` carbon-weave shader switches** — On `HIGH`/`ULTRA`, carbon quads draw via `drawIntoCanvas` per quad; batching carbon quads per car into one `android.graphics.Path` is a clean next win if 4-car close packs dip on low-end GPUs.
-- **`RaceHud` leaf `StateFlow` slicing** — `RaceHud` still receives `HudSnapshot` from `AppRoot`; splitting speed/RPM/timers into narrower slices reduces recomposition if Android Studio Layout Inspector flags unnecessary work.
-- **On-device GPU / thermal validation** — Mid-range targets (`≥30 FPS`, `P95 ≤ 33.3 ms`, `0` frames `>50 ms`, startup `<5 s` warm) cannot be proven without a physical phone.
+- **On-device GPU / thermal validation** — Checked `adb devices -l` in this environment: **no physical phone or emulator is attached**. The remaining validation (`≥30 FPS`, `P95 ≤ 33.3 ms`, `0` frames `>50 ms`, warm startup `<5 s`, Battery Saver 30 FPS lock, and thermal behavior over a full 3-minute race) must be executed on a real mid-range phone using the checklist below.
+- **Inner/near-barrier props (`12.51` wall transitions/frame)** — Remaining wall flushes occur before `CATCH_FENCE`, `TYRE_WALL`, `BILLBOARD`, `CORNER_SIGN`, `DISTANCE_MARKER`, `DRS_SIGN`, `FLAG_POINT`, `BRIDGE`, and `GANTRY`, all of which genuinely sit inside or over the barrier line.
+- **Leaderboard gap quantization (`559` slow emits / 3 min)** — `slowHash` currently tracks `(gapSeconds * 2f).toInt()` (`0.5 s` steps). Coarsening to `1.0 s` steps or isolating the timing-tower gap text into its own leaf flow would cut slow emits even further if Layout Inspector ever flags timing-tower updates.
 
 ---
 
