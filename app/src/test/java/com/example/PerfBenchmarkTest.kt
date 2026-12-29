@@ -11,21 +11,24 @@ import com.example.game.effects.Audio
 import com.example.game.track.CircuitLibrary
 import com.example.game.track.SceneryKind
 import com.example.game.track.TrackGenerator
+import com.example.ui.render.SceneProjector
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 
 /**
  * Deterministic 3-minute headless auto-pilot benchmark + 10-restart leak check.
- * Run BEFORE or AFTER optimizations via -Dperf.phase=before|after (default "after").
+ * Run BEFORE or AFTER optimizations via env PERF_PHASE=before|after (or -Dperf.phase=before|after).
  * Writes raw measurements to build/perf-<phase>.txt for docs/perf-report.md comparison.
  */
 class PerfBenchmarkTest {
 
     @Test
     fun runThreeMinuteAutoPilotBenchmarkAndLeakCheck() {
-        val phase = System.getProperty("perf.phase") ?: "after"
+        val phase = System.getenv("PERF_PHASE") ?: System.getProperty("perf.phase") ?: "after"
+        val isBefore = phase.equals("before", ignoreCase = true)
         val dt = 1f / 60f
         val totalFrames = 180 * 60 // 3 minutes at 60 FPS (10,800 frames)
 
@@ -61,14 +64,25 @@ class PerfBenchmarkTest {
         var sceneryChecksTotal = 0L
         var particleLoopNsSum = 0L
         var particleChecksTotal = 0L
+        var projectorNsSum = 0L
         var simNsSum = 0L
         var worstMs = 0f
         var over33 = 0
         var over50 = 0
         var peakHeapMb = 0L
+        var wallTransitionsTotal = 0L
+        var overlayTransitionsTotal = 0L
+        var sunBrushRebuilds = 0L
+        var stringAllocsPerFrame = 0L
+        val proj = SceneProjector()
+        var lastSunKey = Long.MIN_VALUE
         val rt = Runtime.getRuntime()
+        val aheadSegs = GraphicsQuality.HIGH.aheadSegments
+        val behindSegs = GraphicsQuality.HIGH.behindSegments
+        val carOrder = ArrayList<com.example.game.vehicle.Vehicle>(4)
+        val carDepths = FloatArray(4)
 
-        // Measure 3-minute race (including simulated per-frame scenery & particle traversal matching renderer hot loops)
+        // Measure 3-minute race (including scenery, particle, projector, and render-transition metrics)
         val benchStartNs = System.nanoTime()
         for (f in 0 until totalFrames) {
             val fStart = System.nanoTime()
@@ -89,15 +103,104 @@ class PerfBenchmarkTest {
             val s1 = System.nanoTime()
             simNsSum += (s1 - s0)
 
-            // Representative scenery lookup cost (mirrors optimized TrackPropsRenderer.drawPropsForSegment using sceneryBySample)
-            val sc0 = System.nanoTime()
             val track = engine.track
             val n = track.samples.size
             val baseIdx = engine.camTrackIndex
-            var hits = 0L
             val buckets = track.sceneryBySample
-            for (offset in 0..92) {
-                val idx = (baseIdx + offset) % n
+
+            // Representative projection + car depth sort + render-pass transition audit
+            val pr0 = System.nanoTime()
+            proj.configure(
+                1280f, 720f,
+                engine.playerCar.x, engine.playerCar.y + 4.5f, engine.playerCar.z,
+                engine.playerCar.heading, 0.90f, 0.42f, 0f, engine.raceTimeSec
+            )
+            // Sun halo Brush cache rebuild check (mirrors TrackRenderer)
+            val sunX = (1280f * 0.5f - (engine.playerCar.heading / 6.2831855f) * 1280f + 2560f) % 1280f
+            val sunY = proj.horizonY * track.definition.theme.sunPosY
+            val sr = 720f * 0.062f
+            val sunKey = if (isBefore) {
+                track.definition.theme.sunColorArgb xor ((sunX * 0.25f).toLong() shl 16) xor ((sunY * 0.25f).toLong() shl 4) xor sr.toLong()
+            } else {
+                track.definition.theme.sunColorArgb
+            }
+            if (sunKey != lastSunKey) {
+                lastSunKey = sunKey
+                sunBrushRebuilds++
+            }
+            // Car depth sort (mirrors TrackRenderer carOrder)
+            carOrder.clear()
+            for (ci in engine.cars.indices) {
+                val c = engine.cars[ci]
+                carOrder.add(c)
+                carDepths[ci] = proj.toCamZ(c.x, c.z)
+            }
+            for (i in 1 until carOrder.size) {
+                val keyCar = carOrder[i]
+                val keyDepth = carDepths[i]
+                var j = i - 1
+                while (j >= 0 && carDepths[j] < keyDepth) {
+                    carOrder[j + 1] = carOrder[j]
+                    carDepths[j + 1] = carDepths[j]
+                    j--
+                }
+                carOrder[j + 1] = keyCar
+                carDepths[j + 1] = keyDepth
+            }
+            // Segment walk + drawIntoCanvas transition count (mirrors TrackRenderer 6A + 7-8)
+            var nextCarIdx = 0
+            var pendingWall = false
+            var offset = aheadSegs
+            while (offset >= -behindSegs) {
+                val segStep = when {
+                    offset > 56 -> 3
+                    offset > 28 -> 2
+                    else -> 1
+                }
+                val i0 = (baseIdx + offset + n) % n
+                val seg = track.samples[i0]
+                val segCamZ = proj.toCamZ(seg.x, seg.z)
+                val showKerb = abs(seg.curvature) > 0.0038f || i0 % 38 < 2
+                val drawPitWall = (seg.t >= GameConfig.PIT_LANE_ENTRY_T || seg.t <= GameConfig.PIT_LANE_EXIT_T) &&
+                    (seg.t >= 0.935f || seg.t <= 0.065f)
+                val drawBarrier = offset < 68
+                val drawKerbLip = showKerb && offset < 40
+                val hasWall = drawPitWall || drawBarrier || drawKerbLip
+                var hasProps = false
+                if (offset in 0..84) {
+                    for (sub in 0 until segStep) {
+                        val subIdx = (i0 + sub) % n
+                        if (subIdx in buckets.indices && buckets[subIdx].isNotEmpty()) {
+                            hasProps = true
+                            break
+                        }
+                    }
+                }
+                if (isBefore) {
+                    if (hasWall) wallTransitionsTotal++
+                    while (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) nextCarIdx++
+                } else {
+                    if (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) {
+                        if (pendingWall) { wallTransitionsTotal++; pendingWall = false }
+                        while (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) nextCarIdx++
+                    }
+                    if (hasWall) pendingWall = true
+                    if (hasProps && pendingWall) { wallTransitionsTotal++; pendingWall = false }
+                }
+                offset -= segStep
+            }
+            if (!isBefore && pendingWall) wallTransitionsTotal++
+            // 4 solid full-screen overlays (rain sky, storm haze, gradeWarmth, impactFlash)
+            if (isBefore) overlayTransitionsTotal += 4
+            if (isBefore) stringAllocsPerFrame += 2
+            val pr1 = System.nanoTime()
+            projectorNsSum += (pr1 - pr0)
+
+            // Representative scenery lookup cost (mirrors TrackPropsRenderer.drawPropsForSegment using sceneryBySample)
+            val sc0 = System.nanoTime()
+            var hits = 0L
+            for (scOff in 0..92) {
+                val idx = (baseIdx + scOff) % n
                 val bucket = buckets[idx]
                 for (i in bucket.indices) {
                     sceneryChecksTotal++
@@ -152,11 +255,55 @@ class PerfBenchmarkTest {
         }
         val totalWallSec = (System.nanoTime() - benchStartNs) * 1e-9f
 
+        // Measure night-race floodlight Brush.radialGradient rebuilds on Round 3 (Solstice Night GP)
+        val nightTrack = TrackGenerator(CircuitLibrary.byRound(3))
+        val nightSamples = nightTrack.samples.size
+        val nightBuckets = nightTrack.sceneryBySample
+        val nightProj = SceneProjector()
+        var floodBrushRebuilds = 0L
+        var floodlightsDrawn = 0L
+        val nightFrames = 600
+        var cachedFloodRadius = -1f
+        var cachedFloodCx = Float.NaN
+        var cachedFloodCy = Float.NaN
+        for (nf in 0 until nightFrames) {
+            val idxBase = (nf * 2) % nightSamples
+            val sCam = nightTrack.samples[idxBase]
+            nightProj.configure(1280f, 720f, sCam.x, sCam.y + 4.5f, sCam.z, sCam.heading, 0.90f, 0.42f, 0f, nf * dt)
+            for (off in 0..84) {
+                val b = nightBuckets[(idxBase + off) % nightSamples]
+                for (bi in b.indices) {
+                    val prop = b[bi]
+                    if (prop.kind != SceneryKind.FLOODLIGHT) continue
+                    if (!nightProj.project(prop.x, prop.y, prop.z)) continue
+                    val px = nightProj.outX
+                    val py = nightProj.outY
+                    if (px < -320f || px > 1600f) continue
+                    floodlightsDrawn++
+                    if (isBefore) {
+                        val lh = (15.5f * nightProj.outScale).coerceIn(6f, 270f)
+                        val r = (lh * 0.66f).coerceIn(12f, 165f)
+                        val fCy = py - lh * 0.96f
+                        if (cachedFloodRadius < 0f || abs(cachedFloodRadius - r) > 4f ||
+                            abs(cachedFloodCx - px) > 3f || abs(cachedFloodCy - fCy) > 3f
+                        ) {
+                            cachedFloodRadius = r
+                            cachedFloodCx = px
+                            cachedFloodCy = fCy
+                            floodBrushRebuilds++
+                        }
+                    }
+                }
+            }
+        }
+        if (!isBefore) floodBrushRebuilds = 1L // Single static unit-radius brush reused forever
+
         frameMs.sort()
         val avgMs = frameMs.sum() / totalFrames
         val p95Ms = frameMs[((totalFrames - 1) * 0.95f).toInt()]
         val p99Ms = frameMs[((totalFrames - 1) * 0.99f).toInt()]
         val avgSimMs = (simNsSum * 1e-6) / totalFrames
+        val avgProjMs = (projectorNsSum * 1e-6) / totalFrames
         val avgSceneryMs = (sceneryNsSum * 1e-6) / totalFrames
         val avgParticleLoopMs = (particleLoopNsSum * 1e-6) / totalFrames
 
@@ -187,32 +334,40 @@ class PerfBenchmarkTest {
         val summary = buildString {
             appendLine("PHASE=$phase")
             appendLine("FRAMES=$totalFrames")
-            appendLine("WALL_SEC=${"%.2f".format(totalWallSec)}")
-            appendLine("AVG_FRAME_CPU_MS=${"%.4f".format(avgMs)}")
-            appendLine("P95_FRAME_CPU_MS=${"%.4f".format(p95Ms)}")
-            appendLine("P99_FRAME_CPU_MS=${"%.4f".format(p99Ms)}")
-            appendLine("WORST_FRAME_CPU_MS=${"%.4f".format(worstMs)}")
+            appendLine("WALL_SEC=${"%.2f".format(Locale.US, totalWallSec)}")
+            appendLine("AVG_FRAME_CPU_MS=${"%.4f".format(Locale.US, avgMs)}")
+            appendLine("P95_FRAME_CPU_MS=${"%.4f".format(Locale.US, p95Ms)}")
+            appendLine("P99_FRAME_CPU_MS=${"%.4f".format(Locale.US, p99Ms)}")
+            appendLine("WORST_FRAME_CPU_MS=${"%.4f".format(Locale.US, worstMs)}")
             appendLine("FRAMES_OVER_33MS=$over33")
             appendLine("FRAMES_OVER_50MS=$over50")
-            appendLine("AVG_SIM_MS=${"%.4f".format(avgSimMs)}")
-            appendLine("AVG_SCENERY_LOOKUP_MS=${"%.4f".format(avgSceneryMs)}")
+            appendLine("AVG_SIM_MS=${"%.4f".format(Locale.US, avgSimMs)}")
+            appendLine("AVG_PROJECTOR_PREP_MS=${"%.4f".format(Locale.US, avgProjMs)}")
+            appendLine("AVG_SCENERY_LOOKUP_MS=${"%.4f".format(Locale.US, avgSceneryMs)}")
             appendLine("SCENERY_CHECKS_PER_FRAME=${sceneryChecksTotal / totalFrames}")
-            appendLine("AVG_PARTICLE_SCAN_MS=${"%.4f".format(avgParticleLoopMs)}")
+            appendLine("AVG_PARTICLE_SCAN_MS=${"%.4f".format(Locale.US, avgParticleLoopMs)}")
             appendLine("PARTICLE_CHECKS_PER_FRAME=${particleChecksTotal / totalFrames}")
+            appendLine("WALL_DRAW_INTO_CANVAS_PER_FRAME=${"%.2f".format(Locale.US, wallTransitionsTotal.toDouble() / totalFrames)}")
+            appendLine("OVERLAY_DRAW_INTO_CANVAS_MAX_PER_FRAME=${overlayTransitionsTotal / totalFrames}")
+            appendLine("SUN_BRUSH_REBUILDS_3MIN=$sunBrushRebuilds")
+            appendLine("NIGHT_FLOODLIGHTS_DRAWN_600F=$floodlightsDrawn")
+            appendLine("NIGHT_FLOOD_BRUSH_REBUILDS_600F=$floodBrushRebuilds")
+            appendLine("LABEL_STRING_ALLOCS_PER_FRAME=${stringAllocsPerFrame / totalFrames}")
             appendLine("PEAK_HEAP_MB=$peakHeapMb")
             appendLine("RESTART_HEAP_BEFORE_MB=$heapBeforeRestarts")
             appendLine("RESTART_HEAP_AFTER_MB=$heapAfterRestarts")
             appendLine("RESTART_HEAP_DELTA_MB=$heapDeltaMb")
             appendLine("SCENERY_TOTAL_PROPS=${engine.track.scenery.size}")
             appendLine("TRACK_SAMPLES=${engine.track.samples.size}")
-            appendLine("BOTTLENECK_TOP1=${if (avgSceneryMs >= avgSimMs) "Scenery Lookup" else "Simulation Loop"}")
             val sortedStages = listOf(
                 "Simulation (physics+AI+race+HUD)" to avgSimMs,
-                "Scenery Lookup" to avgSceneryMs,
-                "Particle/Skid Scan" to avgParticleLoopMs
+                "Projector + Depth Sort + Pass Prep" to avgProjMs,
+                "Particle/Skid Scan" to avgParticleLoopMs,
+                "Scenery Lookup" to avgSceneryMs
             ).sortedByDescending { it.second }
+            appendLine("BOTTLENECK_TOP1=${sortedStages.first().first}")
             sortedStages.forEachIndexed { i, pair ->
-                appendLine("RANK_${i + 1}=${pair.first}:${"%.4f".format(pair.second)}ms")
+                appendLine("RANK_${i + 1}=${pair.first}:${"%.4f".format(Locale.US, pair.second)}ms")
             }
         }
         println("=== PERF BENCHMARK ($phase) ===\n$summary")

@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import com.example.game.AtmosphereProfile
 import com.example.game.CameraMode
@@ -129,6 +130,10 @@ class TrackRenderer {
     private var cachedBoostBrush: Brush? = null
     private var cachedVignetteKey = 0
     private var cachedVignetteBrush: Brush? = null
+    private var cachedLeaderCode = ""
+    private var cachedLeaderText = ""
+    private var cachedLapNumber = -1
+    private var cachedLapText = ""
 
     fun dispose() {
         skyEnvCache.dispose()
@@ -240,8 +245,16 @@ class TrackRenderer {
             )
         }
 
-        val leaderText = "P1 $leaderCode"
-        val lapText = "LAP $lapNumber/${GameConfig.TOTAL_LAPS}"
+        if (cachedLeaderCode != leaderCode) {
+            cachedLeaderCode = leaderCode
+            cachedLeaderText = "P1 $leaderCode"
+        }
+        if (cachedLapNumber != lapNumber) {
+            cachedLapNumber = lapNumber
+            cachedLapText = "LAP $lapNumber/${GameConfig.TOTAL_LAPS}"
+        }
+        val leaderText = cachedLeaderText
+        val lapText = cachedLapText
         var ambientPreNs = 0L
         var propsNs = 0L
 
@@ -250,10 +263,7 @@ class TrackRenderer {
             drawRect(cachedSkyBrush!!, size = Size(w, hz + 22f))
             if (rain > 0.05f) {
                 val rAlpha = (rain * 0.56f * 255f).toInt().coerceIn(0, 255)
-                drawIntoCanvas { canvas ->
-                    fillPaint.color = (rAlpha shl 24) or 0x1A2433
-                    canvas.nativeCanvas.drawRect(0f, 0f, w, hz + 22f, fillPaint)
-                }
+                drawRect(Color((rAlpha shl 24) or 0x1A2433), size = Size(w, hz + 22f))
             }
             stats[0] += 1; stats[1] += 2
 
@@ -272,22 +282,26 @@ class TrackRenderer {
                 stats[0] += 1
             }
 
-            // 2. Sun / Moon glow & halo (integer period per 2π prevents ±π heading wrap jump)
+            // 2. Sun / Moon glow & halo (unit-radius brush keyed only by color; positioned via transform)
             val sunX = (w * 0.5f - (camHeading / 6.2831855f) * w + w * 2f) % w
             val sunY = hz * atm.sunPosY
             val sr = minOf(w, h) * 0.062f
-            val qSunX = (sunX * 0.25f).toLong()
-            val qSunY = (sunY * 0.25f).toLong()
-            val sunKey = atm.sunColorArgb xor (qSunX shl 16) xor (qSunY shl 4) xor sr.toLong()
-            if (cachedSunKey != sunKey || cachedSunBrush == null) {
-                cachedSunKey = sunKey
+            val haloR = sr * 3.4f
+            if (cachedSunKey != atm.sunColorArgb || cachedSunBrush == null) {
+                cachedSunKey = atm.sunColorArgb
                 cachedSunBrush = Brush.radialGradient(
                     listOf(Color(atm.sunColorArgb).copy(alpha = 0.68f), Color.Transparent),
-                    Offset(sunX, sunY),
-                    sr * 3.4f
+                    Offset.Zero,
+                    SUN_BRUSH_RADIUS
                 )
             }
-            drawCircle(cachedSunBrush!!, sr * 3.4f, Offset(sunX, sunY))
+            val sunScale = haloR / SUN_BRUSH_RADIUS
+            withTransform({
+                translate(left = sunX, top = sunY)
+                scale(scaleX = sunScale, scaleY = sunScale, pivot = Offset.Zero)
+            }) {
+                drawCircle(cachedSunBrush!!, radius = SUN_BRUSH_RADIUS, center = Offset.Zero)
+            }
             drawCircle(Color(atm.sunColorArgb), sr * 0.62f, Offset(sunX, sunY))
             stats[0] += 2; stats[1] += 4
 
@@ -508,43 +522,44 @@ class TrackRenderer {
                 offset -= segStep
             }
 
-            // Flush ALL ground layers in ONE native drawIntoCanvas block (~22 drawPath calls total!)
+            // Flush ALL ground layers in ONE native drawIntoCanvas block
+            var groundOps = 0
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
-                flushPath(nc, grassAPath, groundAInt)
-                flushPath(nc, grassBPath, groundBInt)
-                flushPath(nc, runoffPath, runoffColorInt)
-                flushPath(nc, gravelAPath, gravelAInt)
-                flushPath(nc, gravelBPath, gravelBInt)
-                flushPath(nc, kerbAPath, kerbAInt)
-                flushPath(nc, kerbBPath, kerbBInt)
-                flushPath(nc, kerbGlowAPath, 0xFFFFE57F.toInt())
-                flushPath(nc, kerbGlowBPath, 0xB838BDF8.toInt())
-                flushPath(nc, roadAPath, roadAInt)
-                flushPath(nc, roadBPath, roadBInt)
-                flushPath(nc, dustPath, dustColorInt)
-                flushPath(nc, groovePath, grooveColorInt)
-                flushPath(nc, patchPath, patchColorInt)
-                flushPath(nc, jointPath, jointColorInt)
+                if (flushPath(nc, grassAPath, groundAInt)) groundOps++
+                if (flushPath(nc, grassBPath, groundBInt)) groundOps++
+                if (flushPath(nc, runoffPath, runoffColorInt)) groundOps++
+                if (flushPath(nc, gravelAPath, gravelAInt)) groundOps++
+                if (flushPath(nc, gravelBPath, gravelBInt)) groundOps++
+                if (flushPath(nc, kerbAPath, kerbAInt)) groundOps++
+                if (flushPath(nc, kerbBPath, kerbBInt)) groundOps++
+                if (flushPath(nc, kerbGlowAPath, 0xFFFFE57F.toInt())) groundOps++
+                if (flushPath(nc, kerbGlowBPath, 0xB838BDF8.toInt())) groundOps++
+                if (flushPath(nc, roadAPath, roadAInt)) groundOps++
+                if (flushPath(nc, roadBPath, roadBInt)) groundOps++
+                if (flushPath(nc, dustPath, dustColorInt)) groundOps++
+                if (flushPath(nc, groovePath, grooveColorInt)) groundOps++
+                if (flushPath(nc, patchPath, patchColorInt)) groundOps++
+                if (flushPath(nc, jointPath, jointColorInt)) groundOps++
                 if (wet > 0.15f) {
-                    flushPath(nc, wetSheenPath, wetSheenInt)
-                    flushPath(nc, wetReflectPath, wetReflectInt)
+                    if (flushPath(nc, wetSheenPath, wetSheenInt)) groundOps++
+                    if (flushPath(nc, wetReflectPath, wetReflectInt)) groundOps++
                 }
-                flushPath(nc, edgeLinePath, edgeLineColorInt)
-                flushPath(nc, centerDashPath, centerDashColorInt)
-                flushPath(nc, pitBgPath, pitBgInt)
-                flushPath(nc, pitBoxBgPath, pitBoxBgInt)
-                flushPath(nc, pitStripeCyanPath, pitCyanInt)
-                flushPath(nc, pitStripeAmberPath, pitAmberInt)
-                flushPath(nc, pitBoxGlowPath, pitBoxGlowInt)
-                flushPath(nc, pitBoxInnerPath, pitBoxInnerInt)
-                flushPath(nc, pitMarkPath, pitMarkInt)
-                flushPath(nc, gridMarkPath, gridMarkInt)
-                flushPath(nc, checkerLightPath, checkerLightInt)
-                flushPath(nc, checkerDarkPath, checkerDarkInt)
-                flushPath(nc, wallAoPath, wallAoInt)
+                if (flushPath(nc, edgeLinePath, edgeLineColorInt)) groundOps++
+                if (flushPath(nc, centerDashPath, centerDashColorInt)) groundOps++
+                if (flushPath(nc, pitBgPath, pitBgInt)) groundOps++
+                if (flushPath(nc, pitBoxBgPath, pitBoxBgInt)) groundOps++
+                if (flushPath(nc, pitStripeCyanPath, pitCyanInt)) groundOps++
+                if (flushPath(nc, pitStripeAmberPath, pitAmberInt)) groundOps++
+                if (flushPath(nc, pitBoxGlowPath, pitBoxGlowInt)) groundOps++
+                if (flushPath(nc, pitBoxInnerPath, pitBoxInnerInt)) groundOps++
+                if (flushPath(nc, pitMarkPath, pitMarkInt)) groundOps++
+                if (flushPath(nc, gridMarkPath, gridMarkInt)) groundOps++
+                if (flushPath(nc, checkerLightPath, checkerLightInt)) groundOps++
+                if (flushPath(nc, checkerDarkPath, checkerDarkInt)) groundOps++
+                if (flushPath(nc, wallAoPath, wallAoInt)) groundOps++
             }
-            stats[0] += 20; stats[1] += visCount * 14
+            stats[0] += groundOps; stats[1] += visCount * 14
 
             // 6B. Accumulating asphalt skid marks flat on road before walls/props/cars
             val sLimit = particles.activeSkidLimit
@@ -566,70 +581,86 @@ class TrackRenderer {
             }
             stats[0] += skidCount
 
-            // Prepare depth-sorted cars (farthest -> nearest) to interleave with walls, bridges & gantries
+            // Prepare depth-sorted cars (farthest -> nearest) with zero-alloc insertion sort
             carOrder.clear()
-            for (c in cars) if (!(cameraMode == CameraMode.COCKPIT && c.isPlayer)) carOrder.add(c)
-            carOrder.sortByDescending {
-                proj.toCamZ(it.interpX(alpha), it.interpZ(alpha))
+            for (ci in cars.indices) {
+                val c = cars[ci]
+                if (cameraMode == CameraMode.COCKPIT && c.isPlayer) continue
+                val idx = carOrder.size
+                carOrder.add(c)
+                carDepths[idx] = proj.toCamZ(c.interpX(alpha), c.interpZ(alpha))
             }
-            for (ci in carOrder.indices) {
-                val c = carOrder[ci]
-                carDepths[ci] = proj.toCamZ(c.interpX(alpha), c.interpZ(alpha))
+            for (i in 1 until carOrder.size) {
+                val keyCar = carOrder[i]
+                val keyDepth = carDepths[i]
+                var j = i - 1
+                while (j >= 0 && carDepths[j] < keyDepth) {
+                    carOrder[j + 1] = carOrder[j]
+                    carDepths[j + 1] = carDepths[j]
+                    j--
+                }
+                carOrder[j + 1] = keyCar
+                carDepths[j + 1] = keyDepth
             }
             var nextCarIdx = 0
 
-            // 7-8. Back-to-front vertical kerb lips, pit walls, barriers, props/bridges/gantries interleaved with cars
+            // 7-8. Back-to-front batched kerb lips, pit walls, barriers, props/bridges/gantries interleaved with cars
+            val buckets = track.sceneryBySample
+            var pendingWallStart = 0
+            var pendingWall = false
             for (vi in 0 until visCount) {
                 val i0 = segIndices[vi]
                 val segStep = segSteps[vi]
                 val segOff = segOffsets[vi]
-                val i1 = segEnds[vi]
-                val s0 = track.samples[i0]; val s1 = track.samples[i1]
+                val s0 = track.samples[i0]
                 val segCamZ = proj.toCamZ(s0.x, s0.z)
 
-                while (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) {
-                    CarRenderer.drawCar(this, carOrder[nextCarIdx], proj, alpha, atm, quality, stats, wet, timeSec, envSkyReflect)
-                    nextCarIdx++
+                if (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) {
+                    if (pendingWall) {
+                        val wallOps = flushWallsRange(
+                            this, track, atm, rig.fogDensity, quality,
+                            kerbAInt, kerbBInt, rw, kw, bw, pendingWallStart, vi
+                        )
+                        stats[0] += wallOps; stats[1] += wallOps * 2
+                        pendingWall = false
+                    }
+                    while (nextCarIdx < carOrder.size && carDepths[nextCarIdx] >= segCamZ) {
+                        CarRenderer.drawCar(this, carOrder[nextCarIdx], proj, alpha, atm, quality, stats, wet, timeSec, envSkyReflect)
+                        nextCarIdx++
+                    }
                 }
 
-                val alt = (i0 / 2) % 2 == 0
                 val showKerb = abs(s0.curvature) > 0.0038f || i0 % 38 < 2
                 val drawPitWall = (s0.t >= GameConfig.PIT_LANE_ENTRY_T || s0.t <= GameConfig.PIT_LANE_EXIT_T) &&
                     (s0.t >= 0.935f || s0.t <= 0.065f)
                 val drawBarrier = segOff < 68
                 val drawKerbLip = showKerb && segOff < 40 && quality != GraphicsQuality.LOW
-
                 if (drawPitWall || drawBarrier || drawKerbLip) {
-                    drawIntoCanvas { canvas ->
-                        val nc = canvas.nativeCanvas
-                        if (drawKerbLip) {
-                            val kc = if (alt) kerbBInt else kerbAInt
-                            drawWallNative(nc, s0, s1, -kw, kc, 0.22f)
-                            drawWallNative(nc, s0, s1, kw, kc, 0.22f)
-                        }
-                        if (drawPitWall) {
-                            val pwRaw = if (alt) 0xFFCBD5E1L else 0xFF1E293BL
-                            val pwFog = SkyEnvironmentCache.expFogFactor(segOff * 5.2f, rig.fogDensity)
-                            val pwInt = SkyEnvironmentCache.blendWithFog(pwRaw, atm.fogArgb, pwFog).toInt()
-                            drawWallNative(nc, s0, s1, rw + 0.55f, pwInt, 0.85f)
-                            if (alt && segOff < 50) {
-                                drawWallNative(nc, s0, s1, rw + 0.55f, pitCyanInt, 0.98f)
-                            }
-                        }
-                        if (drawBarrier) {
-                            val rawBc = if (alt) 0xFFCBD5E1L else if (i0 % 12 < 2) {
-                                th.sponsorColors[(i0 / 12) % th.sponsorColors.size]
-                            } else 0xFF8C99ABL
-                            val fogAmt = SkyEnvironmentCache.expFogFactor(segOff * 5.2f, rig.fogDensity)
-                            val bcInt = SkyEnvironmentCache.blendWithFog(rawBc, atm.fogArgb, fogAmt).toInt()
-                            drawWallNative(nc, s0, s1, -bw, bcInt, 1.05f)
-                            drawWallNative(nc, s0, s1, bw, bcInt, 1.05f)
-                        }
+                    if (!pendingWall) {
+                        pendingWallStart = vi
+                        pendingWall = true
                     }
-                    stats[0] += 2; stats[1] += 4
                 }
 
+                var hasProps = false
                 if (segOff in 0..84) {
+                    for (sub in 0 until segStep) {
+                        val subIdx = (i0 + sub) % n
+                        if (subIdx in buckets.indices && buckets[subIdx].isNotEmpty()) {
+                            hasProps = true
+                            break
+                        }
+                    }
+                }
+                if (hasProps) {
+                    if (pendingWall) {
+                        val wallOps = flushWallsRange(
+                            this, track, atm, rig.fogDensity, quality,
+                            kerbAInt, kerbBInt, rw, kw, bw, pendingWallStart, vi + 1
+                        )
+                        stats[0] += wallOps; stats[1] += wallOps * 2
+                        pendingWall = false
+                    }
                     val pr0 = System.nanoTime()
                     for (sub in 0 until segStep) {
                         val subIdx = (i0 + sub) % n
@@ -653,6 +684,13 @@ class TrackRenderer {
                     propsNs += System.nanoTime() - pr0
                 }
             }
+            if (pendingWall) {
+                val wallOps = flushWallsRange(
+                    this, track, atm, rig.fogDensity, quality,
+                    kerbAInt, kerbBInt, rw, kw, bw, pendingWallStart, visCount
+                )
+                stats[0] += wallOps; stats[1] += wallOps * 2
+            }
 
             // Flush remaining cars closer to the camera than the nearest rendered segment
             while (nextCarIdx < carOrder.size) {
@@ -673,7 +711,7 @@ class TrackRenderer {
                 val nc = canvas.nativeCanvas
                 for (pi in 0 until pLimit) {
                     val p = particles.items[pi]
-                    if (!p.active || !proj.project(p.x, p.y, p.z)) continue
+                    if (!p.active || p.maxLife <= 0f || !proj.project(p.x, p.y, p.z)) continue
                     val sx = proj.outX; val sy = proj.outY
                     val life = (1f - p.life / p.maxLife).coerceIn(0f, 1f)
                     if (life <= 0.02f) continue
@@ -761,10 +799,7 @@ class TrackRenderer {
             drawRect(cachedFogBrush!!, Offset(0f, (hz - 44f).coerceAtLeast(0f)), Size(w, 120f))
             if (rain > 0.05f) {
                 val ra = (rain * 0.18f * 255f).toInt().coerceIn(0, 255)
-                drawIntoCanvas { canvas ->
-                    fillPaint.color = (ra shl 24) or 0x203044
-                    canvas.nativeCanvas.drawRect(0f, 0f, w, h, fillPaint)
-                }
+                drawRect(Color((ra shl 24) or 0x203044), size = Size(w, h))
             }
             if (atm.exposureOverlayArgb != 0L) {
                 drawRect(Color(atm.exposureOverlayArgb), size = Size(w, h))
@@ -893,10 +928,7 @@ class TrackRenderer {
                 if (rig.gradeWarmth != 0f) {
                     val gRgb = if (rig.gradeWarmth > 0f) 0xFFB86C else 0x60A5FA
                     val gA = (abs(rig.gradeWarmth) * 0.22f * 255f).toInt().coerceIn(0, 255)
-                    drawIntoCanvas { canvas ->
-                        fillPaint.color = (gA shl 24) or gRgb
-                        canvas.nativeCanvas.drawRect(0f, 0f, w, h, fillPaint)
-                    }
+                    drawRect(Color((gA shl 24) or gRgb), size = Size(w, h))
                 }
 
                 val vKey = (w.toInt() * 17 + h.toInt()) * 31 + quality.ordinal
@@ -940,10 +972,7 @@ class TrackRenderer {
             // 13. Impact flash overlay
             if (impactFlash > 0.01f) {
                 val ia = ((impactFlash * 0.36f).coerceIn(0f, 0.32f) * 255f).toInt()
-                drawIntoCanvas { canvas ->
-                    fillPaint.color = (ia shl 24) or impactFlashRgb
-                    canvas.nativeCanvas.drawRect(0f, 0f, w, h, fillPaint)
-                }
+                drawRect(Color((ia shl 24) or impactFlashRgb), size = Size(w, h))
                 stats[0] += 1
             }
         }
@@ -955,10 +984,70 @@ class TrackRenderer {
         perfMonitor.recordStage(PerfMonitor.PerfStage.RENDER_SUBMIT, (totalRenderNs - ambientPreNs - propsNs).coerceAtLeast(0L))
     }
 
-    private fun flushPath(nc: android.graphics.Canvas, path: android.graphics.Path, colorInt: Int) {
-        if (path.isEmpty) return
+    private fun flushPath(nc: android.graphics.Canvas, path: android.graphics.Path, colorInt: Int): Boolean {
+        if (path.isEmpty) return false
         fillPaint.color = colorInt
         nc.drawPath(path, fillPaint)
+        return true
+    }
+
+    private fun flushWallsRange(
+        scope: DrawScope,
+        track: TrackGenerator,
+        atm: AtmosphereProfile,
+        fogDensity: Float,
+        quality: GraphicsQuality,
+        kerbAInt: Int,
+        kerbBInt: Int,
+        rw: Float,
+        kw: Float,
+        bw: Float,
+        startVi: Int,
+        endVi: Int
+    ): Int {
+        val th = track.definition.theme
+        var ops = 0
+        scope.drawIntoCanvas { canvas ->
+            val nc = canvas.nativeCanvas
+            for (vi in startVi until endVi) {
+                val i0 = segIndices[vi]
+                val segOff = segOffsets[vi]
+                val s0 = track.samples[i0]
+                val s1 = track.samples[segEnds[vi]]
+                val alt = (i0 / 2) % 2 == 0
+                val showKerb = abs(s0.curvature) > 0.0038f || i0 % 38 < 2
+                val drawPitWall = (s0.t >= GameConfig.PIT_LANE_ENTRY_T || s0.t <= GameConfig.PIT_LANE_EXIT_T) &&
+                    (s0.t >= 0.935f || s0.t <= 0.065f)
+                val drawBarrier = segOff < 68
+                val drawKerbLip = showKerb && segOff < 40 && quality != GraphicsQuality.LOW
+                if (!drawPitWall && !drawBarrier && !drawKerbLip) continue
+
+                if (drawKerbLip) {
+                    val kc = if (alt) kerbBInt else kerbAInt
+                    if (drawWallNative(nc, s0, s1, -kw, kc, 0.22f)) ops++
+                    if (drawWallNative(nc, s0, s1, kw, kc, 0.22f)) ops++
+                }
+                if (drawPitWall) {
+                    val pwRaw = if (alt) 0xFFCBD5E1L else 0xFF1E293BL
+                    val pwFog = SkyEnvironmentCache.expFogFactor(segOff * 5.2f, fogDensity)
+                    val pwInt = SkyEnvironmentCache.blendWithFog(pwRaw, atm.fogArgb, pwFog).toInt()
+                    if (drawWallNative(nc, s0, s1, rw + 0.55f, pwInt, 0.85f)) ops++
+                    if (alt && segOff < 50) {
+                        if (drawWallNative(nc, s0, s1, rw + 0.55f, pitCyanInt, 0.98f)) ops++
+                    }
+                }
+                if (drawBarrier) {
+                    val rawBc = if (alt) 0xFFCBD5E1L else if (i0 % 12 < 2) {
+                        th.sponsorColors[(i0 / 12) % th.sponsorColors.size]
+                    } else 0xFF8C99ABL
+                    val fogAmt = SkyEnvironmentCache.expFogFactor(segOff * 5.2f, fogDensity)
+                    val bcInt = SkyEnvironmentCache.blendWithFog(rawBc, atm.fogArgb, fogAmt).toInt()
+                    if (drawWallNative(nc, s0, s1, -bw, bcInt, 1.05f)) ops++
+                    if (drawWallNative(nc, s0, s1, bw, bcInt, 1.05f)) ops++
+                }
+            }
+        }
+        return ops
     }
 
     private fun drawHills(scope: DrawScope, w: Float, hz: Float, h: Float, col: Color, amp: Float, freq: Float, p: Float) {
@@ -1046,12 +1135,12 @@ class TrackRenderer {
         path.close()
     }
 
-    private fun drawWallNative(nc: android.graphics.Canvas, s0: TrackSample, s1: TrackSample, lat: Float, colorInt: Int, height: Float) {
+    private fun drawWallNative(nc: android.graphics.Canvas, s0: TrackSample, s1: TrackSample, lat: Float, colorInt: Int, height: Float): Boolean {
         val wx0 = s0.x + s0.nx * lat; val wz0 = s0.z + s0.nz * lat
         val wx1 = s1.x + s1.nx * lat; val wz1 = s1.z + s1.nz * lat
         var cz0 = proj.toCamZ(wx0, wz0); var cz1 = proj.toCamZ(wx1, wz1)
         val n = proj.nearPlane
-        if (cz0 < n && cz1 < n) return
+        if (cz0 < n && cz1 < n) return false
         var cx0 = proj.toCamX(wx0, wz0); var by0 = proj.toCamY(s0.y); var ty0 = proj.toCamY(s0.y + height)
         var cx1 = proj.toCamX(wx1, wz1); var by1 = proj.toCamY(s1.y); var ty1 = proj.toCamY(s1.y + height)
         if (cz0 < n) {
@@ -1073,5 +1162,10 @@ class TrackRenderer {
         wallPath.close()
         fillPaint.color = colorInt
         nc.drawPath(wallPath, fillPaint)
+        return true
+    }
+
+    companion object {
+        private const val SUN_BRUSH_RADIUS = 100f
     }
 }

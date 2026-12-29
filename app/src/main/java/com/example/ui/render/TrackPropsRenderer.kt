@@ -7,9 +7,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -44,11 +44,9 @@ object TrackPropsRenderer {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
+    private const val FLOOD_BRUSH_RADIUS = 100f
     private val floodColorStops = listOf(Color(0xDDFFF8DC), Color(0x44FFE5A3), Color.Transparent)
-    private var cachedFloodGlow: Brush? = null
-    private var cachedFloodRadius = -1f
-    private var cachedFloodCx = Float.NaN
-    private var cachedFloodCy = Float.NaN
+    private val floodGlowBrush: Brush = Brush.radialGradient(floodColorStops, Offset.Zero, FLOOD_BRUSH_RADIUS)
     private val crowdRowDayInt = 0xFF475569.toInt()
     private val crowdRowNightInt = 0xC6334155.toInt()
 
@@ -484,15 +482,13 @@ object TrackPropsRenderer {
                         if (quality.postFxEnabled) {
                             val r = (lh * 0.66f).coerceIn(12f, 165f)
                             val fCy = py - lh * 0.96f
-                            if (cachedFloodGlow == null || kotlin.math.abs(cachedFloodRadius - r) > 4f ||
-                                kotlin.math.abs(cachedFloodCx - px) > 3f || kotlin.math.abs(cachedFloodCy - fCy) > 3f
-                            ) {
-                                cachedFloodRadius = r
-                                cachedFloodCx = px
-                                cachedFloodCy = fCy
-                                cachedFloodGlow = Brush.radialGradient(floodColorStops, Offset(px, fCy), r)
+                            val scaleRatio = r / FLOOD_BRUSH_RADIUS
+                            withTransform({
+                                translate(left = px, top = fCy)
+                                scale(scaleX = scaleRatio, scaleY = scaleRatio, pivot = Offset.Zero)
+                            }) {
+                                drawCircle(floodGlowBrush, radius = FLOOD_BRUSH_RADIUS, center = Offset.Zero)
                             }
-                            drawCircle(cachedFloodGlow!!, r, Offset(px, fCy))
                         } else {
                             drawCircle(Color(0xCCFFF8DC), (lh * 0.14f).coerceIn(3f, 16f), Offset(px, py - lh * 0.96f))
                         }

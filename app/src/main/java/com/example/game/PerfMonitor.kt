@@ -1,5 +1,7 @@
 package com.example.game
 
+import java.util.Locale
+
 /**
  * High-precision frame-time profiler & thermal governor.
  * Tracks rolling FPS, average & 95th-percentile frame time, worst frame in the last 10 s,
@@ -8,10 +10,10 @@ package com.example.game
  * pixel ratio, render resolution, and dynamic scale (0.60 .. 1.00).
  */
 class PerfMonitor {
-    private val window = FloatArray(30)
+    private val windowDtSec = FloatArray(30)
     private var cursor = 0
     private var filled = 0
-    private var sumFps = 0f
+    private var sumDtSec = 0f
 
     // Rolling 10-second frame-time ring buffer (zero-allocation scratch sort for p95)
     private val frameRingMs = FloatArray(RING_CAPACITY)
@@ -115,16 +117,16 @@ class PerfMonitor {
         val dtMs = dt * 1000f
         elapsedClockSec += dt
 
-        val instFps = (1f / dt).coerceIn(5f, 120f)
-        if (filled == window.size) {
-            sumFps -= window[cursor]
+        // Harmonic-mean FPS (filled / sumDtSec) avoids overestimating FPS under frame-time jitter
+        if (filled == windowDtSec.size) {
+            sumDtSec -= windowDtSec[cursor]
         } else {
             filled++
         }
-        window[cursor] = instFps
-        sumFps += instFps
-        cursor = (cursor + 1) % window.size
-        currentFps = (sumFps / filled).toInt()
+        windowDtSec[cursor] = dt
+        sumDtSec += dt
+        cursor = (cursor + 1) % windowDtSec.size
+        currentFps = if (sumDtSec > 0.0001f) (filled / sumDtSec).toInt().coerceIn(5, 120) else 60
 
         frameRingMs[ringCursor] = dtMs
         frameRingAgeSec[ringCursor] = elapsedClockSec
@@ -238,10 +240,10 @@ class PerfMonitor {
     }
 
     fun reset() {
-        window.fill(60f)
+        windowDtSec.fill(1f / 60f)
         cursor = 0
         filled = 0
-        sumFps = 0f
+        sumDtSec = 0f
         frameRingMs.fill(0f)
         frameRingAgeSec.fill(0f)
         ringCursor = 0
@@ -280,7 +282,7 @@ class PerfMonitor {
             "Input" to inputMs
         )
         stages.sortByDescending { it.second }
-        return stages.take(5).map { (name, ms) -> "$name: %.2f ms".format(ms) }
+        return stages.take(5).map { (name, ms) -> "$name: %.2f ms".format(Locale.US, ms) }
     }
 
     fun snapshot(currentQuality: GraphicsQuality): PerfSnapshot = PerfSnapshot(
@@ -345,7 +347,7 @@ class PerfMonitor {
     }
 
     companion object {
-        private const val RING_CAPACITY = 640
+        private const val RING_CAPACITY = 1200
         private const val WORST_WINDOW_SEC = 10.0f
         const val LOW_FPS_THRESHOLD = 40
         const val LOW_FPS_TRIGGER_SEC = 5.0f
