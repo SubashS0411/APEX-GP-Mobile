@@ -98,7 +98,7 @@ class ApexGLRenderer(
     private var uPbrBase = 0; private var uPbrMetal = 0; private var uPbrRough = 0
     private var uPbrCC = 0; private var uPbrEmis = 0; private var uPbrEmisCol = 0
     private var uPbrTex = 0; private var uPbrHasTex = 0; private var uPbrIsCarbon = 0
-    private var uPbrIsRoad = 0; private var uPbrIsFloor = 0
+    private var uPbrIsRoad = 0; private var uPbrIsFloor = 0; private var uPbrIsShadow = 0
     private var uPbrWet = 0; private var uPbrLineWet = 0; private var uPbrRain = 0; private var uPbrTime = 0
 
     // Particle uniforms
@@ -180,11 +180,11 @@ class ApexGLRenderer(
 
         // Showroom floor disc + reusable soft contact-shadow quad beneath each car
         val floorB = FloatVertBuilder(9 * 6)
-        floorB.quad(-18f, 0f, -18f, 0f, 0f, 18f, 0f, -18f, 1f, 0f, 18f, 0f, 18f, 1f, 1f, -18f, 0f, 18f, 0f, 1f, 0f, 1f, 0f, 1f)
+        floorB.quad(-36f, 0f, -36f, 0f, 0f, 36f, 0f, -36f, 1f, 0f, 36f, 0f, 36f, 1f, 1f, -36f, 0f, 36f, 0f, 1f, 0f, 1f, 0f, 1f)
         showroomFloorMesh = floorB.upload()
 
         val shB = FloatVertBuilder(9 * 6)
-        shB.quad(-1.12f, 0f, -2.95f, 0f, 0f, 1.12f, 0f, -2.95f, 1f, 0f, 1.12f, 0f, 2.95f, 1f, 1f, -1.12f, 0f, 2.95f, 0f, 1f, 0f, 1f, 0f, 1f)
+        shB.quad(-1.32f, 0f, -3.15f, 0f, 0f, 1.32f, 0f, -3.15f, 1f, 0f, 1.32f, 0f, 3.15f, 1f, 1f, -1.32f, 0f, 3.15f, 0f, 1f, 0f, 1f, 0f, 1f)
         shadowQuadMesh = shB.upload()
 
         builtCircuitId = ""
@@ -220,20 +220,43 @@ class ApexGLRenderer(
         Matrix.perspectiveM(projMat, 0, 42f, aspect, 0.25f, 120f)
         val horiz = srZoomDist * cos(srOrbitPitch)
         val camX = sin(srOrbitYaw) * horiz
-        val camY = 0.42f + srZoomDist * sin(srOrbitPitch)
+        val camY = 0.56f + srZoomDist * sin(srOrbitPitch)
         val camZ = cos(srOrbitYaw) * horiz
-        setupCamera(camX, camY, camZ, 0f, 0.42f, 0f)
+        setupCamera(camX, camY, camZ, 0f, 0.08f, 0f)
 
-        val atm = AtmosphereManager.resolve(CircuitLibrary.byRound(1).theme, TimeOfDayPreset.GOLDEN_HOUR)
-        drawSkyDome(atm, WeatherSnapshot(), 1.05f)
+        // Moody dark automotive launch studio backdrop so the sculpted F1 car pops dramatically
+        val studioAtm = AtmosphereProfile(
+            skyTopArgb = 0xFF04070CL,
+            skyBottomArgb = 0xFF0F1826L,
+            fogArgb = 0xFF0A0F18L,
+            fogAlpha = 0.45f,
+            hillFarArgb = 0xFF090D14L,
+            hillNearArgb = 0xFF090D14L,
+            groundArgb = 0xFF070A10L,
+            groundStripeArgb = 0xFF070A10L,
+            asphaltAArgb = 0xFF10151EL,
+            asphaltBArgb = 0xFF10151EL,
+            sunColorArgb = 0xFFFFF4E0L,
+            sunPosY = 0.28f,
+            sunFlareAlpha = 0f,
+            isNight = true,
+            floodlightsOn = false,
+            exposureOverlayArgb = 0L,
+            starAlpha = 0f,
+            cloudArgb = 0xFF0B111BL,
+            shadowDirX = 0.42f,
+            shadowAlpha = 0.85f
+        )
+        drawSkyDome(studioAtm, WeatherSnapshot(), 1.15f)
 
         GLES30.glUseProgram(pbrProg)
-        uploadGlobalPbr(camX, camY, camZ, atm, WeatherSnapshot(), fogDensity = 0.022f, exposure = 1.08f)
+        uploadGlobalPbr(camX, camY, camZ, studioAtm, WeatherSnapshot(), fogDensity = 0.036f, exposure = 1.48f)
 
-        // Reflective studio floor
+        // Reflective dark studio turntable floor
         Matrix.setIdentityM(modelMat, 0)
         setModelUniforms()
         GLES30.glUniform1i(uPbrIsFloor, 1)
+        GLES30.glUniform1i(uPbrIsShadow, 0)
         GLES30.glUniform1i(uPbrHasTex, 0)
         GLES30.glUniform1i(uPbrIsCarbon, 0)
         GLES30.glUniform1i(uPbrIsRoad, 0)
@@ -242,8 +265,8 @@ class ApexGLRenderer(
         frameDraws++; frameTris += 2
         GLES30.glUniform1i(uPbrIsFloor, 0)
 
-        // Soft studio contact shadow right beneath tyres
-        drawGroundShadow(0f, 0.012f, 0f, 0f, 0.72f)
+        // Soft studio feathered contact shadow right beneath tyres
+        drawGroundShadow(0f, 0.012f, 0f, 0f)
 
         // Hero 15.9k-triangle smooth-normal F1 car
         drawCar3D(
@@ -336,7 +359,7 @@ class ApexGLRenderer(
             eng.timeOfDayPreset == TimeOfDayPreset.SUNSET -> 1.12f
             else -> 1.02f
         }
-        val fogDen = if (atm.isNight) 0.0052f else 0.0038f
+        val fogDen = if (atm.isNight) 0.0046f else 0.0026f
 
         // 1. Sky Dome
         drawSkyDome(atm, weather, exposure)
@@ -355,7 +378,7 @@ class ApexGLRenderer(
             if (eng.cameraMode == CameraMode.COCKPIT && c.isPlayer && !photoMode && !eng.demoMode) continue
             val cx = c.interpX(eng.alpha); val cy = c.interpY(eng.alpha); val cz = c.interpZ(eng.alpha)
             val ch = c.interpHeading(eng.alpha)
-            drawGroundShadow(cx, cy + 0.03f, cz, ch, 0.65f)
+            drawGroundShadow(cx, cy + 0.03f, cz, ch)
             val drsTgt = if (c.drsActive) 1f else 0f
             val curDrs = drsAnimMap[c.id] ?: drsTgt
             val nextDrs = curDrs + (drsTgt - curDrs) * 0.22f
@@ -449,12 +472,13 @@ class ApexGLRenderer(
         GLES30.glUniform1f(uPbrMetal, 0.0f)
         GLES30.glUniform1f(uPbrCC, 0.0f)
 
-        // Asphalt racing surface (with wet Fresnel reflections & drying racing line!)
+        // Asphalt racing surface (crisp dark motorsport tarmac with wet Fresnel reflections & drying racing line!)
+        GLES30.glUniform1i(uPbrIsShadow, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures.asphaltId)
         GLES30.glUniform1i(uPbrHasTex, 1)
         GLES30.glUniform1i(uPbrIsRoad, 1)
-        GLES30.glUniform3f(uPbrBase, 0.92f, 0.92f, 0.94f)
-        GLES30.glUniform1f(uPbrRough, 0.78f)
+        GLES30.glUniform3f(uPbrBase, 0.72f, 0.74f, 0.78f)
+        GLES30.glUniform1f(uPbrRough, 0.76f)
         trackBatch.roadMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
         trackBatch.pitFloorMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
         GLES30.glUniform1i(uPbrIsRoad, 0)
@@ -491,8 +515,12 @@ class ApexGLRenderer(
         GLES30.glUniform1i(uPbrHasTex, 0)
         setColorVec3(uPbrBase, atm.hillFarArgb); GLES30.glUniform1f(uPbrRough, 0.95f); GLES30.glUniform1f(uPbrMetal, 0.0f)
         trackBatch.mountainMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
-        GLES30.glUniform3f(uPbrBase, 0.56f, 0.60f, 0.66f); GLES30.glUniform1f(uPbrRough, 0.75f); GLES30.glUniform1f(uPbrMetal, 0.1f)
+        // Architectural textured grandstands & pit garages (windows, racing fascia, dark bays!)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures.buildingId)
+        GLES30.glUniform1i(uPbrHasTex, 1)
+        GLES30.glUniform3f(uPbrBase, 0.95f, 0.96f, 0.98f); GLES30.glUniform1f(uPbrRough, 0.52f); GLES30.glUniform1f(uPbrMetal, 0.25f)
         trackBatch.grandstandMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
+        GLES30.glUniform1i(uPbrHasTex, 0)
 
         GLES30.glUniform3f(uPbrBase, 0.72f, 0.24f, 0.28f); GLES30.glUniform1f(uPbrRough, 0.85f); GLES30.glUniform1f(uPbrMetal, 0.0f)
         trackBatch.crowdMesh?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
@@ -539,7 +567,7 @@ class ApexGLRenderer(
         GLES30.glUniform1f(uPbrEmis, 0f)
     }
 
-    private fun drawGroundShadow(x: Float, y: Float, z: Float, heading: Float, strength: Float) {
+    private fun drawGroundShadow(x: Float, y: Float, z: Float, heading: Float) {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDepthMask(false)
@@ -547,20 +575,9 @@ class ApexGLRenderer(
         Matrix.translateM(modelMat, 0, x, y, z)
         Matrix.rotateM(modelMat, 0, Math.toDegrees(heading.toDouble()).toFloat(), 0f, 1f, 0f)
         setModelUniforms()
-        GLES30.glUniform1i(uPbrHasTex, 0)
-        GLES30.glUniform1i(uPbrIsCarbon, 0)
-        GLES30.glUniform1i(uPbrIsRoad, 0)
-        GLES30.glUniform1i(uPbrIsFloor, 0)
-        GLES30.glUniform3f(uPbrBase, 0f, 0f, 0f)
-        GLES30.glUniform1f(uPbrRough, 1f)
-        GLES30.glUniform1f(uPbrMetal, 0f)
-        GLES30.glUniform1f(uPbrCC, 0f)
-        GLES30.glUniform1f(uPbrEmis, 0f)
-        // Darken contact shadow using alpha-free multiplicative-feel via translucent overlay quad
-        GLES30.glBlendFunc(GLES30.GL_ZERO, GLES30.GL_SRC_COLOR)
-        val inv = (1f - strength).coerceIn(0.18f, 0.85f)
-        GLES30.glUniform3f(uPbrBase, inv, inv, inv)
+        GLES30.glUniform1i(uPbrIsShadow, 1)
         shadowQuadMesh?.draw()
+        GLES30.glUniform1i(uPbrIsShadow, 0)
         frameDraws++; frameTris += 2
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
@@ -721,8 +738,8 @@ class ApexGLRenderer(
 
             // Machined 10-spoke alloy rim & dark inner barrel
             GLES30.glUniform1i(uPbrHasTex, 0)
-            GLES30.glUniform3f(uPbrBase, 0.42f, 0.46f, 0.54f)
-            GLES30.glUniform1f(uPbrMetal, 0.92f); GLES30.glUniform1f(uPbrRough, 0.24f)
+            GLES30.glUniform3f(uPbrBase, 0.68f, 0.72f, 0.80f)
+            GLES30.glUniform1f(uPbrMetal, 0.94f); GLES30.glUniform1f(uPbrRough, 0.20f)
             (if (isFront) carBatch.wheelRimFront else carBatch.wheelRimRear)?.let { it.draw(); frameDraws++; frameTris += it.vertexCount / 3 }
 
             // Anodized F1 center-lock wheel nut (red left, blue right)
@@ -889,6 +906,7 @@ class ApexGLRenderer(
         uPbrIsCarbon = GLES30.glGetUniformLocation(pbrProg, "uIsCarbon")
         uPbrIsRoad = GLES30.glGetUniformLocation(pbrProg, "uIsRoad")
         uPbrIsFloor = GLES30.glGetUniformLocation(pbrProg, "uIsShowroomFloor")
+        uPbrIsShadow = GLES30.glGetUniformLocation(pbrProg, "uIsShadow")
         uPbrWet = GLES30.glGetUniformLocation(pbrProg, "uWetness")
         uPbrLineWet = GLES30.glGetUniformLocation(pbrProg, "uLineWetness")
         uPbrRain = GLES30.glGetUniformLocation(pbrProg, "uRain")

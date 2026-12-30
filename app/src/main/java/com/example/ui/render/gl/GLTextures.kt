@@ -30,8 +30,9 @@ class GLTextures {
     var tyreSidewallId = 0; private set
     var tyreTreadId = 0; private set
     var checkerId = 0; private set
+    var buildingId = 0; private set
 
-    private val allIds = IntArray(8)
+    private val allIds = IntArray(9)
 
     fun createAll() {
         asphaltId = uploadBitmap(genAsphalt(512), repeatS = true, repeatT = true)
@@ -42,8 +43,10 @@ class GLTextures {
         tyreSidewallId = uploadBitmap(genTyreSidewall(512), repeatS = false, repeatT = false)
         tyreTreadId = uploadBitmap(genTyreTread(256), repeatS = true, repeatT = true)
         checkerId = uploadBitmap(genChecker(256), repeatS = false, repeatT = false)
+        buildingId = uploadBitmap(genBuilding(512), repeatS = true, repeatT = true)
         allIds[0] = asphaltId; allIds[1] = kerbId; allIds[2] = grassId; allIds[3] = gravelId
         allIds[4] = concreteId; allIds[5] = tyreSidewallId; allIds[6] = tyreTreadId; allIds[7] = checkerId
+        allIds[8] = buildingId
     }
 
     fun release() {
@@ -123,12 +126,13 @@ class GLTextures {
         val rng = Random(202L)
         val px = IntArray(size * size)
         for (y in 0 until size) {
-            val stripe = if ((y / 64) % 2 == 0) 12 else -10
+            val stripe = if ((y / 128) % 2 == 0) 6 else -6
             for (x in 0 until size) {
-                val gNoise = rng.nextInt(26) - 13
-                val r = (52 + stripe / 2 + gNoise / 2).coerceIn(22, 110)
-                val g = (104 + stripe + gNoise).coerceIn(48, 155)
-                val b = (48 + gNoise / 2).coerceIn(20, 96)
+                val gNoise = rng.nextInt(20) - 10
+                val wave = (Math.sin(x * 0.031 + y * 0.017) * 4.0).toInt()
+                val r = (44 + stripe / 2 + gNoise / 2 + wave / 2).coerceIn(22, 92)
+                val g = (88 + stripe + gNoise + wave).coerceIn(44, 134)
+                val b = (38 + gNoise / 2).coerceIn(18, 76)
                 px[y * size + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
@@ -215,6 +219,42 @@ class GLTextures {
             }
         }
         bmp.setPixels(px, 0, size, 0, 0, size, size)
+        return bmp
+    }
+
+    private fun genBuilding(size: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(0xFF283140.toInt())
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Architectural concrete bands & glazed hospitality windows
+        p.color = 0xFF3E4A5E.toInt()
+        for (row in 0..3) {
+            val y = row * (size / 4f)
+            c.drawRect(0f, y, size.toFloat(), y + size * 0.055f, p)
+        }
+        p.color = 0xFF101928.toInt()
+        for (row in 0..2) {
+            val y = row * (size / 4f) + size * 0.08f
+            for (col in 0..5) {
+                val x = col * (size / 6f) + 8f
+                c.drawRect(x, y, x + size / 6f - 16f, y + size * 0.14f, p)
+                p.color = 0xFF22354E.toInt()
+                c.drawRect(x, y, x + size / 6f - 16f, y + size * 0.045f, p)
+                p.color = 0xFF101928.toInt()
+            }
+        }
+        // Dark pit garage door bays along bottom row
+        p.color = 0xFF0E131B.toInt()
+        for (col in 0..3) {
+            val x = col * (size / 4f) + 14f
+            c.drawRect(x, size * 0.78f, x + size / 4f - 28f, size.toFloat(), p)
+        }
+        // Crisp cyan/red modern motorsport fascia stripe
+        p.color = 0xFF00D2E6.toInt()
+        c.drawRect(0f, size * 0.74f, size.toFloat(), size * 0.765f, p)
+        p.color = 0xFFE11D2E.toInt()
+        c.drawRect(0f, size * 0.765f, size.toFloat(), size * 0.78f, p)
         return bmp
     }
 

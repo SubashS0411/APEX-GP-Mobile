@@ -226,6 +226,7 @@ uniform int uHasTex;
 uniform int uIsCarbon;
 uniform int uIsRoad;
 uniform int uIsShowroomFloor;
+uniform int uIsShadow;
 
 uniform float uWetness;
 uniform float uLineWetness;
@@ -312,16 +313,37 @@ void main() {
         cc = localWet * 0.85;
     }
 
-    // Sleek dark reflective studio turntable floor
+    // Soft feathered capsule contact shadow + 4 tyre ambient occlusion patches (zero hard box edges!)
+    if (uIsShadow == 1) {
+        vec2 p = vUv * 2.0 - 1.0; // -1..1 across car footprint (p.x width, p.y length)
+        // Soft body underfloor AO ellipse
+        float bodyD = length(vec2(p.x * 1.15, p.y * 1.02));
+        float bodyA = smoothstep(0.96, 0.25, bodyD) * 0.72;
+        // 4 localized darker tyre contact patches matching front/rear axle positions
+        vec2 wFL = vec2(p.x + 0.76, p.y - 0.59);
+        vec2 wFR = vec2(p.x - 0.76, p.y - 0.59);
+        vec2 wRL = vec2(p.x + 0.72, p.y + 0.59);
+        vec2 wRR = vec2(p.x - 0.72, p.y + 0.59);
+        float tyres = max(
+            max(smoothstep(0.26, 0.04, length(wFL * vec2(1.0, 1.35))), smoothstep(0.26, 0.04, length(wFR * vec2(1.0, 1.35)))),
+            max(smoothstep(0.28, 0.04, length(wRL * vec2(0.9, 1.35))), smoothstep(0.28, 0.04, length(wRR * vec2(0.9, 1.35))))
+        ) * 0.85;
+        float alpha = clamp(max(bodyA, tyres), 0.0, 0.88);
+        if (alpha < 0.01) discard;
+        fragColor = vec4(0.0, 0.0, 0.0, alpha);
+        return;
+    }
+
+    // Sleek dark reflective studio turntable floor fading seamlessly into studio horizon
     if (uIsShowroomFloor == 1) {
         float dist = length(vWorldPos.xz);
-        float ring = smoothstep(0.03, 0.0, abs(fract(dist * 0.42) - 0.5));
-        float radial = smoothstep(0.018, 0.0, abs(sin(atan(vWorldPos.z, vWorldPos.x) * 8.0)));
-        albedo = mix(vec3(0.018, 0.022, 0.030), vec3(0.075, 0.115, 0.165), max(ring * 0.32, radial * 0.16));
-        // Subtle studio radial fade
-        albedo *= clamp(1.0 - dist * 0.06, 0.22, 1.0);
-        rough = 0.22;
-        cc = 0.65;
+        float ring1 = smoothstep(0.045, 0.0, abs(dist - 3.6));
+        float ring2 = smoothstep(0.030, 0.0, abs(dist - 4.4));
+        float radial = smoothstep(0.025, 0.0, abs(sin(atan(vWorldPos.z, vWorldPos.x) * 12.0))) * smoothstep(3.6, 4.4, dist);
+        albedo = vec3(0.012, 0.016, 0.024);
+        albedo += vec3(0.0, 0.35, 0.45) * (ring1 * 0.45 + ring2 * 0.25 + radial * 0.12);
+        rough = mix(0.18, 0.62, smoothstep(3.2, 11.0, dist));
+        cc = mix(0.75, 0.05, smoothstep(3.2, 12.0, dist));
     }
 
     // Direct sun lighting (Cook-Torrance GGX)

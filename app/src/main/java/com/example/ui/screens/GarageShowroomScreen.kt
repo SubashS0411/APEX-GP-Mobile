@@ -217,6 +217,7 @@ fun GarageShowroomScreen(
         // Full-screen Studio Turntable (OpenGL ES 3.0 PBR by default, Canvas wireframe/fallback when toggled)
         val steerVal = if (steerDemoOn) sin((frameNanos / 1_000_000_000f) * 2.1f) * 0.42f else 0f
         if (srGlRenderer != null && !wireframeOn) {
+            val tickReadout = frameNanos
             androidx.compose.runtime.SideEffect {
                 srGlRenderer.srTeamId = activeMeta.teamId
                 srGlRenderer.srPrimaryArgb = activeMeta.primaryArgb
@@ -233,8 +234,10 @@ fun GarageShowroomScreen(
                 srGlRenderer.srSteerAngle = steerVal
                 srGlRenderer.srRainBlink = rainLightOn
                 srGlRenderer.srQuality = quality
-                if (srGlRenderer.srDrawOpsOut > 0) drawOps = srGlRenderer.srDrawOpsOut
-                if (srGlRenderer.srTriCountOut > 0) triCount = srGlRenderer.srTriCountOut
+                if (tickReadout >= 0L) {
+                    if (srGlRenderer.srDrawOpsOut > 0 && drawOps != srGlRenderer.srDrawOpsOut) drawOps = srGlRenderer.srDrawOpsOut
+                    if (srGlRenderer.srTriCountOut > 0 && triCount != srGlRenderer.srTriCountOut) triCount = srGlRenderer.srTriCountOut
+                }
             }
             ApexGLView(renderer = srGlRenderer, modifier = Modifier.fillMaxSize())
         } else Canvas(modifier = Modifier.fillMaxSize()) {
