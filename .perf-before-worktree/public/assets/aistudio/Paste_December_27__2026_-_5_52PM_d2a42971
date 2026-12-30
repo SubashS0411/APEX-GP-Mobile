@@ -1,0 +1,396 @@
+Apex Grand Prix (APEX GP) — End-to-End Project Report
+Document Type: Comprehensive Technical & Product Architecture Report
+Project Name: Apex Grand Prix (APEX GP)
+Prepared: December 27, 2026
+Repository Footprint: 60 source files · 15,425 lines of code (TypeScript, React, Three.js, Node.js ESM)
+External Assets / Paid APIs: None (100% procedural geometry, textures, sky, audio, and local Wi-Fi networking)
+1. Executive Summary
+Apex Grand Prix (APEX GP) is a browser-based, open-wheel 3D circuit racing game built with React 19, TypeScript (strict: true), Vite, Three.js, Recharts, and an optional self-contained Node.js HTTPS + WebSocket relay server for local Wi-Fi multiplayer phone controllers.
+Every visual and audio asset—including the closed-loop circuit, PBR asphalt textures, multi-element formula car geometry, liveries, sky domes, grandstands, rain streaks, tyre smoke, sparks, and procedural engine audio—is generated programmatically in code with zero external model downloads or third-party cloud services.
+Key Project Metrics
+Metric	Value
+Source Codebase	60 files · 15,425 LOC (src/game: 35 files / 11,330 LOC · src/ui: 18 files / 3,326 LOC · server: 4 files / 753 LOC · root entry/config: 3 files / 16 LOC)
+Simulation Rate	120 Hz fixed physics timestep (CONFIG.fixedDt = 1 / 120)
+AI Decision Rate	30 Hz tactical FSM & line planning (AI_CONFIG.decisionHz = 30)
+HUD Telemetry Push Rate	12 Hz React state snapshot (CONFIG.hudUpdateHz = 12)
+Phone Input Stream Rate	Up to 60 Hz (ControllerScreen → HostTransport)
+Phone Status Relay Rate	10 Hz (HostGameApp → ControllerScreen)
+Grid Size	8 cars (1 player + 7 distinct AI driver personalities)
+Party Mode Capacity	Up to 4 phones over local Wi-Fi (P1–P4 slots)
+Automated Test Suite	17 / 17 passing (src/game/rules.test.ts + src/game/party/party.test.ts)
+Dependency Security Audit	0 vulnerabilities (bun audit, 355 packages checked)
+2. Project Goals & Design Principles
+100% Procedural Assets: No .glb/.obj models, external PNG textures, CDN audio clips, or paid APIs. Fast startup and full offline portability.
+Same Physics for Player & AI: AI drivers obey the exact same VehiclePhysics, tyre wear, fuel load, slipstream, DRS, pit-stop, and track-limits rules as the player—no teleporting or unfair physics overrides.
+Zero-Allocation Hot Loop: Per-frame physics, collision, AI decision, rain, and debug overlay updates reuse preallocated scratch objects and pooled GPU BufferGeometry buffers to sustain smooth frame rates on mid-range laptops.
+Broadcast-Inspired Minimalist UI: Clean landing screen, one-question-at-a-time race configuration wizard, unobstructed viewport, motorsport telemetry pod, true purple/green/yellow sector timing, and zero clutter over the 3D scene.
+Local-First Multiplayer Networking: Party Mode runs entirely on the host laptop over a single HTTPS origin (express + ws on /ws) with auto-generated SAN TLS certificates so phones unlock tilt steering (DeviceOrientation) after accepting the certificate once—no PeerJS, cloud servers, or API keys.
+3. System Architecture
+Text
+┌─────────────────────────────────────────────────────────────────────────┐
+│                           HOST LAPTOP                                   │
+│                                                                         │
+│  ┌──────────────────────────────────────────────────────────────────┐   │
+│  │ Browser — Host Mode (default URL: https://<LAN-IP>:3000/)        │   │
+│  │                                                                  │   │
+│  │  React 19 UI Layer (src/ui/)                                     │   │
+│  │   ├─ IntroScreen (clean home + 7-step setup wizard)              │   │
+│  │   ├─ PartyLobbyModal (4-letter room code, LAN QR, P1–P4 slots)   │   │
+│  │   ├─ HUD (Halo pod, Timing tower, LapDelta, Minimap, Recharts)   │   │
+│  │   └─ PauseMenu / FinishScreen                                    │   │
+│  │                         ▲ 12 Hz HudSnapshot   │ user commands    │   │
+│  │                         │                     ▼                  │   │
+│  │  GameEngine (src/game/GameEngine.ts)                             │   │
+│  │   ├─ 120 Hz fixed-step loop → VehiclePhysics + CollisionSystem   │   │
+│  │   ├─ 30 Hz AI stack → RacingLine + OvertakeLogic + AIController  │   │
+│  │   ├─ Strategy → TyreModel + FuelModel + WeatherSystem + PitStop  │   │
+│  │   ├─ Race rules → Checkpoints + PenaltySystem + PositionTracker  │   │
+│  │   ├─ Three.js Renderer + PostProcessing + RainOverlay + Particles│   │
+│  │   └─ Web Audio procedural engine & FX synthesizer                │   │
+│  │                         ▲ 60 Hz Input         │ 10 Hz Status     │   │
+│  │                         │                     ▼                  │   │
+│  │                HostTransport (WebSocket client)                  │   │
+│  └─────────────────────────┼─────────────────────┼──────────────────┘   │
+│                            │ wss://<host>/ws     │                      │
+│                            ▼                     │                      │
+│  ┌──────────────────────────────────────────────────────────────────┐   │
+│  │ Node.js HTTPS + WebSocket Relay Server (/server/index.mjs)       │   │
+│  │  • Single HTTPS server (PORT || 3000), TLS cert in /server/.cert │   │
+│  │  • Static /dist game hosting + GET /api/lan-info                 │   │
+│  │  • Stateless /ws relay (no game state stored)                    │   │
+│  │  • Rate limit 120 msg/s · Max 1 KB payload · TCP_NODELAY         │   │
+│  │  • 2 s ping/pong RTT · 60 s host reconnect grace period          │   │
+│  └─────────────────────────▲─────────────────────┼──────────────────┘   │
+└────────────────────────────┼─────────────────────┼──────────────────────┘
+                             │ Same local Wi-Fi    │
+                             │ (wss://<LAN-IP>/ws) ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ PHONE CONTROLLERS (up to 4 devices)                                     │
+│ URL: https://<LAN-IP>:3000/?role=controller&room=<CODE>                 │
+│  • ControllerScreen (skips Three.js loading for fast mobile boot)       │
+│  • DeviceOrientation tilt steering (with iOS permission prompt)         │
+│  • Multi-touch Steer / Gas / Brake / Drift / ERS controls               │
+│  • ControllerTransport (auto-reconnect backoff ≤ 5 s, live ping ms)     │
+└─────────────────────────────────────────────────────────────────────────┘
+4. Technology Stack & Dependencies
+Runtime Stack (package.json)
+Package	Version	Role
+react / react-dom	^19.0.1	UI shell, screens, HUD, lobby, mobile controller
+three	^0.187.0	Procedural 3D scene, PBR materials, lights, shadows, particles
+recharts	^3.11.3	Real-time collapsible speed, throttle, and braking telemetry graphs
+lucide-react	^0.546.0	Crisp UI iconography
+tailwindcss / @tailwindcss/vite	^4.3.3	Utility-first styling (src/ui/styles.css)
+express	^4.21.2	Serves production /dist bundle and GET /api/lan-info
+ws	^8.23.4	Low-latency WebSocket relay on /ws (perMessageDeflate: false)
+selfsigned	^5.5.0	Generates local X.509 TLS certificate with LAN IPv4 SANs
+qrcode	^1.5.4	Terminal startup QR code and browser lobby join QR code
+dotenv	^17.2.3	Environment variable support
+Tooling & Dev Dependencies
+TypeScript ^7.0.2 (tsc --noEmit strict mode)
+Vite ^8.3.0 with @vitejs/plugin-react ^6.1.1
+tsx ^4.21.0 (runs node:test suites directly against TypeScript modules)
+esbuild ^0.25.0, autoprefixer ^10.4.21
+Type definitions: @types/three, @types/react, @types/react-dom, @types/node, @types/express, @types/ws, @types/qrcode
+5. Complete Repository & Module Map
+Text
+apex-gp/
+├── index.html                  # HTML entry point & metadata
+├── metadata.json               # App name & description ("Apex Grand Prix")
+├── package.json                # Scripts (dev, build, preview, party, party:dev, lint)
+├── vite.config.ts              # Vite build config & React/Tailwind plugins
+├── tsconfig.json               # Strict TypeScript compiler configuration
+├── README.md                   # User guide + Party Mode local Wi-Fi documentation
+├── PROJECT_REPORT.md           # This end-to-end technical report
+│
+├── server/                     # Local Wi-Fi HTTPS + WebSocket relay (Node ESM)
+│   ├── index.mjs               # Single HTTPS server, /dist host, /api/lan-info, terminal QR
+│   ├── cert.mjs                # Self-signed TLS cert generator & cache (/server/.cert)
+│   ├── network.mjs             # Non-internal IPv4 LAN interface discovery & ranking
+│   └── relay.mjs               # Stateless /ws room relay, validation, clamping, heartbeat
+│
+├── src/
+│   ├── App.tsx                 # Root wrapper mounting GameApp
+│   ├── main.tsx                # React 19 root mount
+│   ├── index.css               # Global Tailwind v4 import
+│   │
+│   ├── game/
+│   │   ├── config.ts           # Master tuning constants (physics, track, drivers, graphics, ToD)
+│   │   ├── types.ts            # Shared interfaces (HudSnapshot, InputState, AIState, etc.)
+│   │   ├── GameEngine.ts       # Renderer, scene, 120 Hz fixed loop, lifecycle & disposal
+│   │   ├── rules.test.ts       # 15 core simulation, AI, rules & strategy unit tests
+│   │   │
+│   │   ├── ai/
+│   │   │   ├── aiConfig.ts     # AI tuning: difficulties, racing line, PID, overtake, penalties
+│   │   │   ├── RacingLine.ts   # Precomputed spline racing line, apex variants & speed passes
+│   │   │   ├── AIPersonality.ts# 7 distinct AI driver archetypes scaled by difficulty
+│   │   │   ├── OvertakeLogic.ts# 5-state overtaking FSM, multi-car clearance, slipstream & DRS
+│   │   │   ├── AIController.ts # Pure-pursuit steering, PID speed control, seeded PRNG mistakes
+│   │   │   ├── AIDriver.ts     # Thin per-car adapter bridging AIController to Vehicle
+│   │   │   └── AIDebugOverlay.ts # F4 pooled single-draw-call lines, cones, links & braking vectors
+│   │   │
+│   │   ├── vehicle/
+│   │   │   ├── CarModel.ts     # Procedural high-detail F1 car, carbon/livery textures, tyres
+│   │   │   ├── Vehicle.ts      # Per-car physics/race/AI/strategy state + visual sync
+│   │   │   ├── VehiclePhysics.ts # 120 Hz arcade-sim longitudinal, lateral, drift & gearbox model
+│   │   │   ├── CollisionSystem.ts # OBB SAT car-to-car collision, spin torque & aggressor log
+│   │   │   ├── TyreModel.ts    # S/M/H/W compounds, wet grip blending & sub-30% wear cliff
+│   │   │   └── FuelModel.ts    # Fuel burn, weight pace factor & 0.52x empty-tank limp mode
+│   │   │
+│   │   ├── track/
+│   │   │   ├── TrackGenerator.ts # Closed-loop Catmull-Rom spline, curvature & surface lookup
+│   │   │   ├── TrackMesh.ts    # PBR asphalt, racing line, kerbs, pit lane, gantry & start lights
+│   │   │   ├── Scenery.ts      # Hills, trees, grandstands, crowds, floodlights & sky dome
+│   │   │   └── Checkpoints.ts  # 12 ordered sector/lap gates preventing reverse lap exploits
+│   │   │
+│   │   ├── race/
+│   │   │   ├── RaceManager.ts  # Start countdown lights, GO hold, race clock & finish transition
+│   │   │   ├── PositionTracker.ts # Throttled standings sort, intervals, lapped status & overtakes
+│   │   │   ├── PenaltySystem.ts# Debounced 4-wheel track-limits warnings & collision penalties
+│   │   │   └── PitStopSystem.ts# 2.6 s main-straight pit service & AI pit strategy evaluator
+│   │   │
+│   │   ├── camera/
+│   │   │   └── ChaseCamera.ts  # Damped chase + cockpit cameras, drift swing & dynamic FOV
+│   │   │
+│   │   ├── effects/
+│   │   │   ├── Audio.ts        # Procedural Web Audio engine synth, shifts, tyres & collisions
+│   │   │   ├── Particles.ts    # Pooled tyre smoke, sparks & skid marks scaled by quality tier
+│   │   │   ├── PostProcessing.ts # Optional bloom pass for High/Ultra & dusk/night lights
+│   │   │   ├── WeatherSystem.ts# Clear / Dynamic (4-phase cycle) / Rain state machine
+│   │   │   └── RainOverlay.ts  # Pooled LineSegments rain streaks anchored to camera
+│   │   │
+│   │   ├── input/
+│   │   │   └── InputManager.ts # Keyboard listener with edge-triggered utility hotkeys
+│   │   │
+│   │   └── party/
+│   │       ├── protocol.ts     # Shared WS types, room code sanitizer, clamping, backoff math
+│   │       ├── Transport.ts    # Transport interface, HostTransport & ControllerTransport
+│   │       └── party.test.ts   # 2 unit + live HTTPS WebSocket relay integration tests
+│   │
+│   └── ui/
+│       ├── App.tsx             # Route switch (?role=controller), HostTransport & GameEngine host
+│       ├── IntroScreen.tsx     # Clean home screen + 7-step one-by-one race setup wizard
+│       ├── LoadingScreen.tsx   # Progressive scene initialization screen
+│       ├── PartyLobbyModal.tsx # Host LAN QR modal, 4-letter code, P1–P4 slots & latency ms
+│       ├── ControllerScreen.tsx# Mobile phone controller (tilt + touch, 60 Hz stream)
+│       ├── HUD.tsx             # Master race HUD layout, F3 perf & F4 AI debug legend
+│       ├── HaloTelemetryPod.tsx# Bottom-center gear, speed, RPM LEDs, ERS & DRS pod
+│       ├── TimingTower.tsx     # Top-left live race classification & compounds
+│       ├── FastestLapBanner.tsx# Purple fastest-lap notification banner
+│       ├── LapDeltaCard.tsx    # Top-right lap/best/delta & purple/green/yellow sector bar
+│       ├── StrategyStrip.tsx   # Live weather, tyre wear, fuel & pit request controls
+│       ├── Minimap.tsx         # Live 2D spline minimap showing all 8 cars
+│       ├── TelemetryPanel.tsx  # Collapsible Recharts speed/throttle/brake live graphs
+│       ├── PenaltyToast.tsx    # Live event & penalty toast stack (max 3 visible)
+│       ├── PauseMenu.tsx       # Pause overlay with quick graphics/ToD/audio controls
+│       ├── FinishScreen.tsx    # Final classification, gaps, pits, overtakes & collisions
+│       ├── formatTime.ts       # Lap/race timestamp formatter
+│       └── styles.css          # Motorsport panel, button, start-light & vignette styles
+6. Core Game Engine & Simulation Loop
+src/game/GameEngine.ts orchestrates the entire simulation with strict separation between rendering, physics, AI, strategy, and React UI:
+Fixed-Timestep Accumulator: Simulation steps deterministically at CONFIG.fixedDt = 1/120 s (120 Hz), with frame delta clamped to CONFIG.maxFrameDt = 0.05 s to avoid tunneling after tab switches.
+State Interpolation: Each Vehicle caches prevX, prevY, prevZ, and prevHeading before physics steps and interpolates by accumulator alpha when syncing Three.js transforms for smooth 60–144 Hz display.
+Software WebGL Resilience: Automatically detects software WebGL renderers (e.g., SwiftShader) to disable heavy shadow maps and schedule frames cleanly without stalling.
+Full GPU Disposal: All geometries, materials, textures, event listeners, particle pools, post-processing passes, and AI debug meshes are explicitly disposed on restart/unmount.
+Throttled UI Sync: Snapshots (HudSnapshot) are pushed to React at 12 Hz while standings sorting in PositionTracker uses a reusable sort buffer (~15 Hz) to eliminate garbage-collection spikes.
+Dynamic Quality & Perf Overlay (F3): Tracks live FPS, draw calls, triangle count, and suggests stepping down graphics quality if sustained low FPS is detected.
+7. Vehicle Physics & Collision System
+Physics Tuning (src/game/config.ts & VehiclePhysics.ts)
+Parameter	Value	Description
+Top Speed	89 m/s (~320 km/h)	Base maximum speed (1 unit ≈ 1 meter)
+Boost / ERS Bonus	+11 m/s, +16.5 m/s²	Drains at 0.34/s, recharges at 0.11/s
+Engine Acceleration	33.5 m/s²	Base low-speed thrust, ramped at 5.5/s
+Braking Deceleration	46 m/s²	Triggers brake light & glowing orange brake discs
+Downforce Grip Factor	0.0046	Speed-sensitive aero grip bonus
+Base Lateral Grip	33.0 m/s²	Rear balance 0.96×, handbrake drift 0.34×
+Steering Geometry	0.56 rad → 0.145 rad	Speed-sensitive steering falloff (0.029)
+Auto Gearbox	8 speeds	4,200 to 13,200 RPM across speed thresholds
+Surface Physics Modifiers
+Surface	Lateral Grip	Rolling Drag	Speed Cap	Shake
+Asphalt	1.00×	1.00×	1.00×	0.00
+Kerb	0.92×	1.06×	0.99×	0.38
+Runoff	0.82×	1.25×	0.94×	0.06
+Grass	0.44×	3.60×	0.62×	0.25
+Gravel	0.38×	7.80×	0.42×	0.45
+OBB Collision System (CollisionSystem.ts)
+Uses Oriented Bounding Boxes (OBB) with Separating Axis Theorem (SAT) overlap checks (halfWidth = 0.96 m, halfLength = 2.38 m) rather than crude circles for realistic side-by-side wheel-to-wheel racing.
+Applies minimum-translation-vector separation, restitution (0.24), tangential friction (0.32), clamped angular spin impulse (±2.4 rad/s), and speed retention (0.93×).
+Logs impacts above 4.5 m/s closing speed and flags the rear-ending aggressor above 10.5 m/s closing speed for PenaltySystem evaluation.
+Performs sub-stepped barrier deflection above 55 m/s so high-speed cars cannot tunnel through track walls.
+8. Procedural 3D World, Cars & Visual Pipeline
+Formula Car Models (CarModel.ts): Sculpted nose cone, monocoque, layered multi-element front wing with endplates/footplates, rear wing with animated DRS flap, beam wing, diffuser, sidepods, engine cover with shark fin, airbox, halo with struts, wing mirrors, visible brake discs that glow orange-red under heavy braking, suspension wishbones/pushrods, procedural carbon-fibre CanvasTexture, fictional sponsor liveries, and tread-less slick tyres with compound-colored rings (S red, M yellow, H white, W blue).
+Circuit & Environment (TrackGenerator.ts, TrackMesh.ts, Scenery.ts): Closed-loop spline (1,000 lookup samples, 14 m road width, 1.45 m kerbs, 4.5 m painted runoff, 12.2 m barrier half-width), procedural rubbered-in PBR asphalt, pit lane corridor, start/finish gantry with 5 red lights, grandstands, crowds, trees, hills, and trackside floodlights.
+4 Time-of-Day Presets: Midday, Golden Hour, Sunset, and Night (automatically illuminates car headlights, rear rain light, floodlights, bloom, and sky/fog gradients).
+4 Graphics Quality Tiers:
+Tier	Shadow Map	Post-Processing	Crowd Density	Smoke / Spark / Skid Pool	Max DPR
+Low	Off	Off	25%	48 / 32 / 100	1.00
+Medium	1024 px	Off	55%	96 / 60 / 200	1.25
+High	2048 px	On	85%	160 / 100 / 320	1.75
+Ultra	2048 px	On	100%	220 / 140 / 420	2.00
+Procedural Audio (Audio.ts): Web Audio synthesizer generating RPM-tracked engine harmonics, gear shifts, tyre scrub, wind/boost rush, and collision impacts with mute toggle (M).
+9. Racing Intelligence & AI Architecture
+9.1 Optimal Racing Line (RacingLine.ts)
+Computes a smoothed lateral-offset profile from spline curvature (outside entry → clip apex → track out on exit) with three selectable apex styles: early, normal, and late.
+Runs a cornering-grip max speed pass, followed by a backward braking pass (35.0 m/s² budget) and a forward acceleration pass (24.5 m/s² budget) so AI brakes at realistic distances before every corner.
+Supports smooth lateral blending (4.8 m/s max) onto inside, outside, and defensive lines with zero sudden lateral snapping.
+9.2 AI Driver Personalities (AIPersonality.ts)
+ID	Code	Driver	Team	Archetype	Base Pace	Aggression	Consistency	Brake Bias	Defense	Apex
+ai-1	VAN	K. Vance	Aero Cyan	Aggressive	99.2%	0.92	0.78	1.045	0.86	Late
+ai-2	MOR	L. Moretti	Solaris GP	Consistent	97.2%	0.62	0.94	1.000	0.80	Normal
+ai-3	LIN	E. Lindqvist	Nord Silver	Cautious	93.5%	0.36	0.89	0.940	0.58	Early
+ai-4	SAT	M. Sato	Kaze Racing	LateBraker	100.0%	0.88	0.82	1.060	0.84	Late
+ai-5	VER	T. Vermeer	Cobalt GP	Defender	96.4%	0.71	0.91	0.985	0.96	Normal
+ai-6	PET	A. Petrov	Emerald Motor	Opportunist	95.2%	0.76	0.80	1.020	0.70	Early
+ai-7	ALM	R. Almeida	Violet Apex	Smooth	92.2%	0.48	0.85	0.955	0.64	Normal
+Player car: V. ROSSI (ROS), #16, Scuderia Velo, default Soft (S) tyres.
+9.3 Difficulty Scaling Matrix (aiConfig.ts)
+Difficulty	Pace Scale	Mistakes	Aggression	Reaction	Defense	Rubber-Band Max
+Rookie	0.890×	1.90×	0.65×	1.45×	0.55×	±3.0%
+Pro	0.960×	1.00×	1.00×	1.00×	0.88×	±2.5%
+Legend	1.025×	0.42×	1.25×	0.72×	1.12×	0.0% (Disabled)
+9.4 Tactical Overtaking FSM & Controller (OvertakeLogic.ts & AIController.ts)
+5-State FSM: FOLLOW → PREPARE_OVERTAKE (≤ 26 m) → OVERTAKING (≤ 17 m, checks multi-car lane clearance & yields apex when overlapped) · DEFENDING (one-move inside cover, releases on corner exit) · RECOVER (off-track/wrong-way).
+Slipstream & DRS: Rear wake extends 28 m × ±2.4 m (+4.4 m/s bonus). DRS opens on straights (|curvature| < 0.0042) within a 1.0 s gap (+6.2 m/s bonus).
+Continuous Analog Control: Pure-pursuit speed-scaled lookahead (11.5–30.0 m) + PID speed controller (Kp=0.19, Ki=0.015, Kd=0.045) + traction-aware corner-exit throttle modulation.
+Grip- & Weather-Aware Braking: Target corner speeds scale by Math.sqrt(tyreGrip), dynamically extending braking distances in worn/wet conditions.
+Deterministic Human Mistakes: Per-driver seeded Mulberry32 PRNG produces occasional run-wide errors, front-tyre lock-ups (with smoke/skid marks), and rare spins.
+Lap 1 Turn 1 Caution: Staggered spacing & conservative closing speeds during the first 10.5 s avoid pile-ups.
+9.5 Expanded F4 AI Debug Overlay (AIDebugOverlay.ts)
+Built entirely with pooled single-draw-call GPU buffers (zero per-frame allocations) and toggled with F4:
+Optimal racing line (#00E5FF cyan) with braking zones (#FF2A2A red) and late-apex alternative line (#F59E0B amber)
+Pure-pursuit target lines & pooled target markers (#FFD000 yellow)
+Live slipstream wake cones behind cars (bright sky-blue #38BDF8 when actively drafted)
+Overtaking / defending target link arrows connecting AI cars directly to their rival (#22C55E overtaking, #F59E0B defending, #00E5FF preparing)
+Grip-scaled braking distance vectors with perpendicular T-cap endpoint (#FF4D2A / #FF1E1E under heavy braking or lock-up)
+Enhanced floating sprite labels showing CODE · STATE → TARGET L/R and CUR/TGT KM/H · BRK Xm
+10. Race Rules, Strategy & Dynamic Weather
+Tyre Compounds (TyreModel.ts)
+Code	Compound	Ring Color	Dry Grip	Wet Grip	Dry Pace	Wear Rate	Dry Overheat Wear
+S	Soft	#FF2A2A	1.045×	0.56×	1.022×	1.62×	1.00×
+M	Medium	#FFD000	1.000×	0.63×	1.000×	1.00×	1.00×
+H	Hard	#F4F6F9	0.962×	0.66×	0.982×	0.62×	1.00×
+W	Wet	#38BDF8	0.900×	0.97×	0.968×	0.95×	2.15×
+Grip degrades sharply below 30% tyre health (wear cliff).
+Fuel Model (FuelModel.ts): Consumed continuously by throttle and boost (1.48×). Lighter fuel boosts pace (~0.968× full → ~1.006× nearly empty). Running dry triggers 0.52× limp mode rather than freezing the car.
+Dynamic Weather (WeatherSystem.ts & RainOverlay.ts): Modes clear, dynamic (4-phase dry → overcast → rain → drying cycle), and rain. Wetness affects grip, sky/fog tone, rain streak overlay, AI braking speed, and pit strategy.
+Pit Stops (PitStopSystem.ts): 2.6 s stationary service triggered in the main-straight pit window (t >= 0.88 or t <= 0.10) using B to box and T to cycle compound. Fits fresh tyres and refuels to 100%. AI pits automatically for worn tyres (<32%), low fuel (<18%), or weather-compound mismatch (trackWetness >= 0.45 slicks→Wet, <= 0.20 Wet→slicks).
+Checkpoints & Penalties (Checkpoints.ts, PenaltySystem.ts): 12 ordered sector/lap gates prevent reverse start/finish lap cheating. Debounced 4-wheel off-track warnings trigger +5 s penalty after 3 warnings; high-speed rear-end collisions assign +5 s to the aggressor.
+Classification (PositionTracker.ts): Tracks exact prevRankToCode overtake attribution even during double overtakes, intervals, lapped status, fastest lap, and finish results (including pit count and collision count).
+11. User Interface, Setup Flow & Controls
+Home Screen & Step-by-Step Setup Wizard (IntroScreen.tsx)
+Clean Landing View: Shows only the APEX GP logo, concise tagline, Start Race, Party Mode, and Controls buttons over the live 3D starting grid—zero configuration clutter.
+7-Step One-by-One Setup Wizard: Pressing Start Race walks through each race option individually with a clickable segmented progress bar, Back / Next buttons, Enter / Escape shortcuts, and a Skip Setup shortcut:
+AI Difficulty (Rookie, Pro, Legend)
+Starting Grid (Front P2, Midfield P4, Back P8)
+Race Distance (3, 5, 8 Laps)
+Weather Forecast (Clear, Dynamic, Rain)
+Starting Tyre (Soft, Medium, Hard, Wet)
+Time of Day (Midday, Golden, Sunset, Night — live 3D preview)
+Graphics Quality (Low, Medium, High, Ultra — live 3D preview)
+Broadcast In-Race HUD
+Top-Left: Purple Fastest Lap banner + Timing Tower (positions, gaps/intervals, tyre compound, lap count) + optional F3 perf panel
+Top-Right: Camera/Reset/Mute/Pause icon buttons + Lap / Best / Sector / Delta Card (#9333EA purple personal/overall best, #22C55E green improvement, #FACC15 yellow slower)
+Bottom-Left: Interactive Strategy Strip (weather, tyre %, fuel %, BOX [B], compound [T]) flush above the 2D Minimap
+Bottom-Center: Halo Telemetry Pod (gear, speed, RPM shift LEDs, ERS bar, DRS indicator) + optional F4 AI Debug Legend bar
+Bottom-Right: Collapsible Recharts Telemetry Panel (real-time speed, throttle %, and braking % graphs)
+Center Overlays: 5-light start gantry, GO!, WRONG WAY, OFF TRACK, pit service progress bar, penalty/overtake toasts, and low-FPS downgrade prompt
+Keyboard & Phone Controls
+Action	Keyboard	Phone Controller
+Accelerate	W / ↑	Gas button
+Brake / Reverse	S / ↓	Brake button
+Steer	A / D or ← / →	Tilt steering or ◀ / ▶ buttons
+Handbrake / Drift	Space	Drift button
+Boost / ERS	Shift	ERS button
+Box / Pit Stop	B	—
+Cycle Tyre Compound	T	—
+Toggle Chase / Cockpit Cam	C	—
+Reset Car to Track	R	—
+Pause	P / Esc	—
+Mute Audio	M	—
+Toggle Perf Overlay	F3	—
+Toggle AI Debug Overlay	F4	—
+12. Party Mode — Local Wi-Fi HTTPS & WebSocket Relay
+Server Architecture (/server)
+server/index.mjs: Single HTTPS server listening on PORT (default 3000) serving /dist, exposing GET /api/lan-info, upgrading WebSockets on /ws (same origin so phones accept the certificate once), and printing localhost URL, all detected LAN URLs, and a terminal QR code.
+server/network.mjs: Discovers all unique non-internal IPv4 interfaces via os.networkInterfaces() and prioritizes private LAN ranges (192.168.x.x, 10.x.x.x, 172.16–31.x.x).
+server/cert.mjs: Generates a 2048-bit SHA-256 self-signed TLS certificate (selfsigned) with localhost, 127.0.0.1, and all detected LAN IPv4 addresses in Subject Alternative Names (altNames). Cached in /server/.cert/ (excluded from git via .gitignore) and automatically regenerated if the laptop's LAN IPs change or the certificate nears expiry.
+server/relay.mjs: Stateless WebSocket relay storing zero game state—only room membership, host reconnect tokens, and last input sequence numbers.
+WebSocket Protocol (/ws)
+Direction	Message type	Payload / Behavior
+Host → Server	create_room	Allocates unique 4-letter unambiguous room code (ABCDEFGHJKLMNPQRSTUVWXYZ, no O/0/I/1) + random hostToken
+Server → Host	room_created	{ room, hostToken }
+Host → Server	reconnect_host	{ room, hostToken } within 60 s grace period (constant-time token check)
+Controller → Server	join	{ room, name, playerId }; rejects room_not_found or room_full (max 4, allows rejoin with same playerId)
+Server → Host	join_request	{ room, playerId, name, rejoin, previousSlot }
+Host → Server	join_response	{ playerId, accepted, slot?, reason? } → relays accepted / rejected to phone
+Host → Server	kick	{ playerId } → notifies kicked and frees slot
+Controller → Server	input	{ seq, steer, throttle, brake, handbrake, boost } up to 60 Hz; clamped & relayed only to room host
+Host → Server	status	{ playerId, payload } (10 Hz speed, gear, pos, lap, fuel, tyre, boost, phase) to specific phone
+Host → Server	event	{ playerId, name, text } (one-shot race toast flash) to specific phone
+Bidirectional	ping / pong / latency	2 s heartbeat RTT measurement displayed on phone & host lobby
+Server → Room	host_disconnected / controller_disconnected / room_closed	60 s host grace period; slot reserved for controller rejoin; empty rooms deleted immediately
+Client Networking (src/game/party/) & Safeguards
+HostTransport & ControllerTransport: Shared Transport interface over native browser WebSocket, exponential backoff reconnect (500 → 1000 → 2000 → 4000 → 5000 ms, up to 8 attempts), connection states (connecting, connected, reconnecting, lost), automatic rejoin/reconnect, and clean dispose().
+Low Latency & Safety Safeguards:
+perMessageDeflate: false and socket.setNoDelay(true) (TCP_NODELAY)
+Hard 1 KB (1024 B) max payload size
+Sliding-window rate limit of 120 msg/s per connection (excess dropped; sustained flood closed with code 1008)
+Malformed JSON ignored safely without throwing
+Stale/out-of-order seq numbers dropped on both server and host client
+Every numeric field checked for Number.isFinite and clamped (steer ∈ [-1, 1], throttle, brake ∈ [0, 1]); strings sanitized & length-bounded
+Constant-time crypto.timingSafeEqual verification for host reconnect tokens
+Path confinement check on /server/.cert and /dist/index.html
+13. Automated Testing, Verification & Security
+Automated Test Suite (17 / 17 passing)
+Run with: npx --yes tsx --test src/game/rules.test.ts src/game/party/party.test.ts
+TrackGenerator closed-loop validity & surface classification
+CheckpointSystem reverse start/finish rejection & valid lap completion
+VehiclePhysics countdown lock, acceleration, auto gearbox, drift & boost
+Barrier deflection bounds & car-to-car overlap separation
+RacingLine slower corner speeds, braking zones & apex variants
+OBB CollisionSystem separation, spin torque & rear-end aggressor logging
+PenaltySystem 3-warning debounced track limits & collision +5 s penalties
+PositionTracker ranking, intervals, lapped status & overtake toast
+TyreModel compound wear rates, wet grip blending & sub-30% wear cliff
+FuelModel throttle/boost burn, weight pace & 0.52× empty-tank limp mode
+WeatherSystem clear, rain & full 4-phase dynamic cycle
+PitStopSystem 2.6 s pit service, compound swap & refuel
+AIController analog inputs, grip-scaled cornering speeds & seeded determinism
+PositionTracker exact overtake attribution during double overtakes
+OvertakeLogic target attribution (targetCode/overtakeSide) & AIController braking distance vectors
+Party protocol helpers (room-code sanitization, input clamping, 5 s backoff cap)
+Live HTTPS WebSocket relay integration test (4-letter code, 4-player cap, room_full / room_not_found rejection, malformed JSON safety, clamping, stale seq drop, status relay, heartbeat RTT, controller disconnect & rejoin)
+Build, Lint, Security & Live Browser Verification
+TypeScript (npm run lint / tsc --noEmit): Passed with 0 errors.
+Production Build (npm run build / vite build): Compiled cleanly.
+Dependency Audit (bun audit): 0 vulnerabilities across 355 packages.
+Relay Server Smoke Test: Confirmed HTTPS 200 on GET /api/lan-info, automatic cert generation/caching in /server/.cert, and startup QR output.
+Headless Chromium Visual Checks: Verified clean home screen (Start Race, Party Mode, Controls on one row), step-by-step setup wizard (Difficulty, live Sunset preview on Time of Day), F4 AI debug overlay (slipstream cones, labels, legend swatches), Party Mode lobby modal (honest relay-not-detected fallback in plain Vite dev mode), and mobile controller screen (?role=controller&room=KPMR)—all with 0 console errors and 0 warnings.
+14. Installation, Commands & Troubleshooting
+Available Scripts (package.json)
+Bash
+npm install        # Install all dependencies
+npm run dev        # Start Vite dev server on port 3000 (single-player / AI Studio preview)
+npm run build      # Build production bundle into /dist
+npm run preview    # Preview /dist locally
+npm run lint       # Run strict TypeScript check (tsc --noEmit)
+npm run party      # Build /dist and launch HTTPS + WebSocket relay server (port 3000)
+npm run party:dev  # Launch relay server directly against existing /dist
+PORT=4000 npm run party  # Override listening port
+Quick Troubleshooting Summary
+No sound: Click once inside the game window so the browser unlocks Web Audio.
+Keys unresponsive: Click the game canvas to restore keyboard focus.
+Party Mode phone timeout: Allow Node.js / port 3000 through the host firewall.
+Public/campus Wi-Fi blocks phones (AP Isolation): Connect laptop and phones to a mobile hotspot, restart npm run party, and scan the new QR code (certificate SANs regenerate automatically).
+Accepting the local HTTPS certificate: Android Chrome → Advanced → Proceed; iPhone Safari → Show Details → visit this website. Required once per phone to enable tilt steering.
+15. Known Limitations & Future Roadmap
+Current Limitations
+Single-Host Rendering: Party Mode streams phone controller inputs to the host laptop screen (couch/local-screen multiplayer) rather than syncing full 3D game states across multiple screens. Slot P1 currently drives the player car; expanding slots P2–P4 to control separate split-screen or camera-tracked grid cars is a natural next step.
+Single Procedural Circuit: One richly tuned closed-loop circuit is currently generated.
+Self-Signed Certificate Prompt: Local LAN HTTPS requires a one-time browser warning dismissal per phone.
+Recommended Future Enhancements
+Multi-Car Party Grid / Split-Screen: Map phone slots P2–P4 to additional human-controlled grid cars with split-screen viewports or dynamic director camera.
+Additional Circuits & Track Selection: Add 2–3 procedural Grand Prix layouts (street circuit, high-speed temple, wet mountain loop) into the setup wizard.
+Lap Ghost & Persistent Local Leaderboards: Save personal best laps and replays per circuit/difficulty in localStorage.
+Cinematic Race Replays & TV Director Camera: Replay the final lap or overtakes using recorded transform ring buffers.
+PDF Export: To convert this Markdown report to PDF locally, open PROJECT_REPORT.md in VS Code (Markdown PDF extension) or run pandoc PROJECT_REPORT.md -o PROJECT_REPORT.pdf or print to PDF from any Markdown previewer.
+Apex Grand Prix is an independent, educational, motorsport-inspired project. All team names, liveries, drivers, and sponsors are fictional. Built with React, TypeScript, Three.js, Recharts, Express, and WebSockets.

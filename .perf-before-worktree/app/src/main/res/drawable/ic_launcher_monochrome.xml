@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Crisp single-color open-wheel silhouette mask for Android 13+ themed launcher icons -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Front wing -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,67 L40,77 L46,72 L30,62 Z" />
+    <!-- Front left & right tyres -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M31,55 C28,53 27,57 29,60 L33,63 C36,65 37,61 35,58 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M45,65 C42,63 41,67 43,70 L47,73 C50,75 51,71 49,68 Z" />
+    <!-- Nose, monocoque, sidepods & tapered engine cover -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M33,67 L55,44 L61,39 L70,38 L73,41 L66,50 L50,62 L39,71 Z" />
+    <!-- Cockpit / helmet / halo cutout ring accent (transparent negative space via evenOdd) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M51,45 L62,38 L66,42 L55,50 Z M55,46 A3,3 0 1,0 61,46 A3,3 0 1,0 55,46 Z" />
+    <!-- Rear left & right tyres -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M55,34 C52,32 51,37 53,40 L58,43 C61,45 62,40 60,37 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M71,44 C68,42 67,47 69,50 L74,53 C77,55 78,50 76,47 Z" />
+    <!-- Rear wing & endplates -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M65,28 L82,38 L79,43 L62,33 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M65,27 L67,29 L62,36 L60,34 Z M81,37 L83,39 L78,46 L76,44 Z" />
+    <!-- Dynamic apex chevron underneath -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M52,72 L78,58 L74,64 L54,75 Z" />
+</vector>
