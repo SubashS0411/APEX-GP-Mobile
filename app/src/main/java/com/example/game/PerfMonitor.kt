@@ -25,6 +25,7 @@ class PerfMonitor {
     private var statsRefreshAccum = 0f
     private val frameStageNs = LongArray(PerfStage.entries.size)
     private var frameStageSampleOpen = false
+    @Volatile var hudMeasuredByWindowFrames: Boolean = false
     private val frameTimedStages = arrayOf(
         PerfStage.INPUT,
         PerfStage.PHYSICS,
@@ -141,7 +142,11 @@ class PerfMonitor {
     fun endFrameStageSample() {
         if (!frameStageSampleOpen) return
         frameStageSampleOpen = false
-        for (stage in frameTimedStages) recordStage(stage, frameStageNs[stage.ordinal])
+        for (stage in frameTimedStages) {
+            if (stage != PerfStage.HUD_COMPOSE || !hudMeasuredByWindowFrames) {
+                recordStage(stage, frameStageNs[stage.ordinal])
+            }
+        }
     }
 
     fun recordStageRaw(stage: PerfStage, elapsedMs: Float) {
@@ -380,7 +385,7 @@ class PerfMonitor {
             "Input" to inputMs
         )
         stages.sortByDescending { it.second }
-        return stages.take(5).map { (name, ms) -> "$name: %.2f ms".format(Locale.US, ms) }
+        return stages.take(5).map { (name, ms) -> "$name: %.2f µs/frame".format(Locale.US, ms * 1000f) }
     }
 
     fun snapshot(currentQuality: GraphicsQuality): PerfSnapshot = PerfSnapshot(

@@ -133,18 +133,18 @@ fun PerfOverlayPanel(
             }
         }
 
-        // Per-stage timings (ms)
+        // Per-stage timings (microseconds per displayed frame)
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            MonoText("INP %.2f".format(perf.inputMs), TextSecondary)
-            MonoText("PHY %.2f".format(perf.physicsMs), TextSecondary)
-            MonoText("AI %.2f".format(perf.aiMs), TextSecondary)
-            MonoText("RAC %.2f".format(perf.raceLogicMs), TextSecondary)
+            MonoText("INP %.1fµs".format(perf.inputMs * 1000f), TextSecondary)
+            MonoText("PHY %.1fµs".format(perf.physicsMs * 1000f), TextSecondary)
+            MonoText("AI %.1fµs".format(perf.aiMs * 1000f), TextSecondary)
+            MonoText("RAC %.1fµs".format(perf.raceLogicMs * 1000f), TextSecondary)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            MonoText("RND %.2f".format(perf.renderSubmitMs), AccentCyan)
-            MonoText("HUD %.2f".format(perf.hudComposeMs), TextSecondary)
-            MonoText("FX %.2f".format(perf.particlesMs), TextSecondary)
-            MonoText("AMB %.2f".format(perf.ambientActorsMs), TextSecondary)
+            MonoText("RND %.1fµs".format(perf.renderSubmitMs * 1000f), AccentCyan)
+            MonoText("HUD %.1fµs".format(perf.hudComposeMs * 1000f), TextSecondary)
+            MonoText("FX %.1fµs".format(perf.particlesMs * 1000f), TextSecondary)
+            MonoText("AMB %.1fµs".format(perf.ambientActorsMs * 1000f), TextSecondary)
         }
         // Draw / cache / memory / resolution line
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {

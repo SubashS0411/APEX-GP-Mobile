@@ -12,6 +12,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.view.PixelCopy
+import android.view.FrameMetrics
+import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
@@ -49,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.game.AppScreen
 import com.example.game.CameraMode
+import com.example.game.PerfMonitor
 import com.example.ui.hud.BenchSummaryDialog
 import com.example.ui.hud.PhotoModeOverlay
 import com.example.ui.hud.RaceHud
@@ -133,6 +136,27 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
 
     DisposableEffect(renderer) {
         onDispose { renderer.dispose() }
+    }
+
+    // On the real GL route, Android's window metrics isolate Compose/View measure and draw cost
+    // from the separate GLSurfaceView render thread. The 2D fallback keeps the HUD state-push timer.
+    DisposableEffect(vm.engine, view, glRenderer) {
+        val activity = findActivity(view.context)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || activity == null || glRenderer == null) {
+            onDispose { vm.engine.perfMonitor.hudMeasuredByWindowFrames = false }
+        } else {
+            val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+                val uiNs = metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION) +
+                    metrics.getMetric(FrameMetrics.DRAW_DURATION)
+                vm.engine.perfMonitor.recordStage(PerfMonitor.PerfStage.HUD_COMPOSE, uiNs)
+            }
+            vm.engine.perfMonitor.hudMeasuredByWindowFrames = true
+            activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
+            onDispose {
+                activity.window.removeOnFrameMetricsAvailableListener(listener)
+                vm.engine.perfMonitor.hudMeasuredByWindowFrames = false
+            }
+        }
     }
 
     // 60 fps simulation & Canvas frame pump decoupled from Compose HUD state (10 Hz), honoring 30/60 FPS caps across 60/90/120 Hz panels

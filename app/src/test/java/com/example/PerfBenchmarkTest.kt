@@ -348,6 +348,7 @@ class PerfBenchmarkTest {
         val avgProjMs = (projectorNsSum * 1e-6) / totalFrames
         val avgSceneryMs = (sceneryNsSum * 1e-6) / totalFrames
         val avgParticleLoopMs = (particleLoopNsSum * 1e-6) / totalFrames
+        val measuredStageRanks = engine.perfMonitor.topBottleneckSummary()
 
         // 10 consecutive restart leak check
         System.gc()
@@ -420,7 +421,7 @@ class PerfBenchmarkTest {
             sortedStages.forEachIndexed { i, pair ->
                 appendLine("RANK_${i + 1}=${pair.first}:${"%.4f".format(Locale.US, pair.second)}ms")
             }
-            engine.perfMonitor.topBottleneckSummary().forEachIndexed { i, stage ->
+            measuredStageRanks.forEachIndexed { i, stage ->
                 appendLine("MEASURED_STAGE_RANK_${i + 1}=$stage")
             }
         }
