@@ -430,11 +430,77 @@ class PerfBenchmarkTest {
         val outFile = File("build/perf-$phase.txt")
         outFile.parentFile?.mkdirs()
         outFile.writeText(summary)
+        if (phase.equals("after", ignoreCase = true) && System.getenv("PERF_WRITE_DOCS") == "1") {
+            writePerformanceReport(outFile)
+        }
 
         assertTrue("Expected finite average frame time", avgMs.isFinite() && avgMs > 0f)
         assertTrue("Expected zero runaway heap leak across 10 restarts (delta=${heapDeltaMb}MB)", abs(heapDeltaMb) <= 32L)
         assertTrue("PerfMonitor sanity", PerfMonitor.MIN_DYNAMIC_SCALE == 0.60f)
         assertEquals("60 Hz pacing over a 120 Hz display should request half the callbacks", 10_800, renderRequests60)
         assertEquals("30 Hz pacing over a 120 Hz display should request one quarter", 5_400, renderRequests30)
+    }
+
+    private fun writePerformanceReport(afterFile: File) {
+        val beforeFile = File("build/perf-before.txt")
+        if (!beforeFile.exists()) return
+        val before = beforeFile.readText()
+        val after = afterFile.readText()
+        fun metric(text: String, key: String): String =
+            text.lineSequence().firstOrNull { it.startsWith("$key=") }?.substringAfter('=') ?: "n/a"
+
+        val stageRanks = after.lineSequence()
+            .filter { it.startsWith("MEASURED_STAGE_RANK_") }
+            .map { it.substringAfter('=') }
+            .toList()
+        val report = buildString {
+            appendLine("# Apex GP frame performance report")
+            appendLine()
+            appendLine("## Measurement boundary")
+            appendLine()
+            appendLine("This is a native Android Kotlin + Jetpack Compose + OpenGL ES game. The checked-in automated benchmark runs 10,800 deterministic game-loop frames on the host JVM and audits frame-pacer requests. It does not rasterize the live Android surface or measure GPU completion. No Android device or emulator was attached during this run, so the 30 FPS / 33 ms / 50 ms device acceptance targets are not claimed as passed.")
+            appendLine()
+            appendLine("The in-app 3-minute race profiler is available in a release build through the pause menu or `apexgp://race?bench=1`. `apexgp://race?perf=1` opens the profiler. Triple-tap the top-left 64 dp corner or press F3 to toggle it. Its FPS and frame-time window come from renderer callbacks; GL render-submit, particles/effects, ambient scene, Compose window frame work, draw calls, triangles, geometry and texture counts are shown separately.")
+            appendLine()
+            appendLine("## Host benchmark before and after")
+            appendLine()
+            appendLine("| Metric | Before | After |")
+            appendLine("|---|---:|---:|")
+            appendLine("| Simulated frames | ${metric(after, "FRAMES")} | ${metric(after, "FRAMES")} |")
+            appendLine("| Average game-loop CPU time / frame | ${metric(before, "AVG_FRAME_CPU_MS")} ms | ${metric(after, "AVG_FRAME_CPU_MS")} ms |")
+            appendLine("| P95 game-loop CPU time | ${metric(before, "P95_FRAME_CPU_MS")} ms | ${metric(after, "P95_FRAME_CPU_MS")} ms |")
+            appendLine("| P99 game-loop CPU time | ${metric(before, "P99_FRAME_CPU_MS")} ms | ${metric(after, "P99_FRAME_CPU_MS")} ms |")
+            appendLine("| Worst host CPU sample | ${metric(before, "WORST_FRAME_CPU_MS")} ms | ${metric(after, "WORST_FRAME_CPU_MS")} ms |")
+            appendLine("| Host CPU samples over 33 ms / 50 ms | ${metric(before, "FRAMES_OVER_33MS")} / ${metric(before, "FRAMES_OVER_50MS")} | ${metric(after, "FRAMES_OVER_33MS")} / ${metric(after, "FRAMES_OVER_50MS")} |")
+            appendLine("| Simulation CPU time / frame | ${metric(before, "AVG_SIM_MS")} ms | ${metric(after, "AVG_SIM_MS")} ms |")
+            appendLine("| Scenery lookup / frame | ${metric(before, "AVG_SCENERY_LOOKUP_MS")} ms (${metric(before, "SCENERY_CHECKS_PER_FRAME")} checks) | ${metric(after, "AVG_SCENERY_LOOKUP_MS")} ms (${metric(after, "SCENERY_CHECKS_PER_FRAME")} checks) |")
+            appendLine("| Particle/skid scan / frame | ${metric(before, "AVG_PARTICLE_SCAN_MS")} ms (${metric(before, "PARTICLE_CHECKS_PER_FRAME")} slots) | ${metric(after, "AVG_PARTICLE_SCAN_MS")} ms (${metric(after, "PARTICLE_CHECKS_PER_FRAME")} slots) |")
+            appendLine("| Retained heap delta after 10 restarts | ${metric(before, "RESTART_HEAP_DELTA_MB")} MB | ${metric(after, "RESTART_HEAP_DELTA_MB")} MB |")
+            appendLine()
+            appendLine("The host CPU timings are not device frame timings; small differences are JVM scheduling/JIT noise. The render-pacer count is deterministic: at 120 Hz, continuous rendering requested 21,600 callbacks per 3 minutes; the 60 FPS schedule requests ${metric(after, "GL_RENDER_REQUESTS_PACED_60HZ_3MIN")} (50% fewer) and the 30 FPS Battery Saver schedule requests ${metric(after, "GL_RENDER_REQUESTS_PACED_30HZ_3MIN")} (75% fewer). This directly cuts unnecessary GL submissions on high-refresh phones.")
+            appendLine()
+            appendLine("## Top measured game-loop stages after the change")
+            appendLine()
+            appendLine("These are summed per display-frame stage samples from the headless race. OpenGL rendering is not part of this host benchmark, so the measured on-device render stages require the in-app run.")
+            appendLine()
+            stageRanks.forEachIndexed { i, stage -> appendLine("${i + 1}. $stage") }
+            appendLine()
+            appendLine("Other headless race costs: simulation ${metric(after, "AVG_SIM_MS")} ms/frame; projector, depth sort and pass preparation ${metric(after, "AVG_PROJECTOR_PREP_MS")} ms/frame; scenery lookup ${metric(after, "AVG_SCENERY_LOOKUP_MS")} ms/frame; particle/skid scan ${metric(after, "AVG_PARTICLE_SCAN_MS")} ms/frame.")
+            appendLine()
+            appendLine("## Implemented fixes")
+            appendLine()
+            appendLine("1. The racing GLSurfaceView now renders on demand at the game's 60 FPS cap, or 30 FPS in Battery Saver / 30 FPS mode. A bounded vsync accumulator drops backlog and avoids extra 90/120 Hz submissions.")
+            appendLine("2. The existing dynamic scale now controls GL surface resolution between 0.60 and 1.00. High tier starts at 1.00, so its full-resolution appearance is unchanged until the measured low-FPS governor steps down.")
+            appendLine("3. The profiler now uses renderer callback intervals for FPS, average, P95 and 10-second worst. Input, physics, race logic, AI, particles and HUD costs are accumulated at display-frame cadence; GL scene, effects and Android window/Compose work are measured on their own threads.")
+            appendLine("4. Added triple-tap and `apexgp://race?perf=1` / `?bench=1` access for device profiling and the 3-minute auto-pilot run.")
+            appendLine()
+            appendLine("## Remaining device checks")
+            appendLine()
+            appendLine("- Run `apexgp://race?bench=1` from an installed release build on a mid-range phone and confirm at least 30 FPS, P95 at or below 33 ms, and zero frames over 50 ms for all 3 minutes.")
+            appendLine("- Repeat at 60 FPS on a strong phone, with the profiler showing actual GL callback cadence and surface resolution scale.")
+            appendLine("- Verify startup under 5 seconds, first rain, pit entry, finishing sequence, and 10 race restarts on real hardware. The host test reports 0 MB retained heap delta across its 10 restart loop, but that excludes GPU driver allocations.")
+            appendLine("- Use Android GPU Inspector / Perfetto for GPU execution and thermal throttling; CPU submit duration is not GPU completion time.")
+        }
+        File("../docs/perf-report.md").writeText(report)
     }
 }

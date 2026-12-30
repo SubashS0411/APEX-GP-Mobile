@@ -385,7 +385,7 @@ class PerfMonitor {
             "Input" to inputMs
         )
         stages.sortByDescending { it.second }
-        return stages.take(5).map { (name, ms) -> "$name: %.2f µs/frame".format(Locale.US, ms * 1000f) }
+        return stages.take(5).map { (name, ms) -> "$name: %.2f us/frame".format(Locale.US, ms * 1000f) }
     }
 
     fun snapshot(currentQuality: GraphicsQuality): PerfSnapshot = PerfSnapshot(

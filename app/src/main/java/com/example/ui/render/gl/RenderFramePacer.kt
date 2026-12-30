@@ -18,7 +18,7 @@ class RenderFramePacer {
 
         val elapsedNs = (vsyncNs - lastVsyncNs).coerceIn(0L, 250_000_000L)
         lastVsyncNs = vsyncNs
-        accumulatedNs = (accumulatedNs + elapsedNs).coerceAtMost(frameBudgetNs * 2L)
+        accumulatedNs = (accumulatedNs + elapsedNs).coerceAtMost(frameBudgetNs)
         if (accumulatedNs < frameBudgetNs - 1_500_000L) return false
 
         accumulatedNs = (accumulatedNs - frameBudgetNs).coerceIn(0L, frameBudgetNs)
