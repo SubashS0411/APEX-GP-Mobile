@@ -15,6 +15,9 @@ import android.view.PixelCopy
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -35,6 +38,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
@@ -91,6 +96,7 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     val useGl3 = remember(view.context) { supportsGlEs3(view.context) }
     val glRenderer = remember(useGl3) { if (useGl3) ApexGLRenderer(isShowroom = false) else null }
     val density = LocalDensity.current.density
+    val perfTapCornerPx = 64f * density
     val uiScope = rememberCoroutineScope()
     var frameNanos by remember { mutableLongStateOf(0L) }
     var steerLeftHeld by remember { mutableLongStateOf(0L) }
@@ -100,8 +106,22 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     var photoDist by remember { mutableFloatStateOf(11.5f) }
     var photoSaveStatus by remember { mutableStateOf<String?>(null) }
 
+    val launchUri = remember(view.context) { findActivity(view.context)?.intent?.data }
+    val perfRequestedAtLaunch = remember(launchUri) { launchUri?.getQueryParameter("perf") == "1" }
+    val benchRequestedAtLaunch = remember(launchUri) { launchUri?.getQueryParameter("bench") == "1" }
+
+    LaunchedEffect(vm, perfRequestedAtLaunch) {
+        if (perfRequestedAtLaunch) vm.engine.setPerfOverlayVisible(true)
+    }
+    LaunchedEffect(vm, screen, benchRequestedAtLaunch) {
+        if (benchRequestedAtLaunch && screen != AppScreen.LOADING && !vm.engine.benchActive) {
+            if (screen != AppScreen.RACING) vm.launchQuickRace()
+            vm.startThreeMinBenchmark()
+        }
+    }
+
     SideEffect {
-        vm.engine.perfMonitor.pixelRatio = density
+        if (glRenderer == null) vm.engine.perfMonitor.pixelRatio = 1f
         glRenderer?.let {
             it.engine = vm.engine
             it.photoMode = photoMode
@@ -190,6 +210,31 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
         modifier = Modifier
             .fillMaxSize()
             .focusable()
+            .pointerInput(vm, perfTapCornerPx) {
+                var tapCount = 0
+                var firstTapMs = 0L
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                        ?: return@awaitEachGesture
+                    val inTopLeftCorner = down.position.x <= perfTapCornerPx && down.position.y <= perfTapCornerPx &&
+                        up.position.x <= perfTapCornerPx && up.position.y <= perfTapCornerPx
+                    if (inTopLeftCorner && up.uptimeMillis - down.uptimeMillis <= 350L) {
+                        if (tapCount == 0 || up.uptimeMillis - firstTapMs > 850L) {
+                            tapCount = 1
+                            firstTapMs = up.uptimeMillis
+                        } else {
+                            tapCount++
+                        }
+                        if (tapCount == 3) {
+                            vm.togglePerfOverlay()
+                            tapCount = 0
+                        }
+                    } else {
+                        tapCount = 0
+                    }
+                }
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.F3) {
                     vm.togglePerfOverlay()

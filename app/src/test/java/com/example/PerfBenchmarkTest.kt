@@ -13,6 +13,8 @@ import com.example.game.track.SceneryKind
 import com.example.game.track.TrackGenerator
 import com.example.ui.render.SceneProjector
 import com.example.ui.render.TrackPropsRenderer
+import com.example.ui.render.gl.RenderFramePacer
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -32,6 +34,19 @@ class PerfBenchmarkTest {
         val isBefore = phase.equals("before", ignoreCase = true)
         val dt = 1f / 60f
         val totalFrames = 180 * 60 // 3 minutes at 60 FPS (10,800 frames)
+
+        // The device's race GL surface used to draw once per display vsync. Measure the exact
+        // request count at 120 Hz and compare it with the new 60/30 Hz pacer over 180 seconds.
+        val displayVsyncs = 180 * 120
+        val paced60 = RenderFramePacer()
+        val paced30 = RenderFramePacer()
+        var renderRequests60 = 0
+        var renderRequests30 = 0
+        for (i in 0 until displayVsyncs) {
+            val vsyncNs = ((i + 1L) * 1_000_000_000L) / 120L
+            if (paced60.shouldRender(vsyncNs, 60)) renderRequests60++
+            if (paced30.shouldRender(vsyncNs, 30)) renderRequests30++
+        }
 
         val audio = Audio().apply { muted = true }
         val engine = GameEngine(
@@ -390,6 +405,11 @@ class PerfBenchmarkTest {
             appendLine("RESTART_HEAP_DELTA_MB=$heapDeltaMb")
             appendLine("SCENERY_TOTAL_PROPS=${engine.track.scenery.size}")
             appendLine("TRACK_SAMPLES=${engine.track.samples.size}")
+            appendLine("GL_VSYNC_TICKS_3MIN_120HZ=$displayVsyncs")
+            appendLine("GL_RENDER_REQUESTS_UNPACED_3MIN=$displayVsyncs")
+            appendLine("GL_RENDER_REQUESTS_PACED_60HZ_3MIN=$renderRequests60")
+            appendLine("GL_RENDER_REQUESTS_PACED_30HZ_3MIN=$renderRequests30")
+            appendLine("GL_RENDER_REQUEST_REDUCTION_60HZ_PCT=${((displayVsyncs - renderRequests60) * 100 / displayVsyncs)}")
             val sortedStages = listOf(
                 "Simulation (physics+AI+race+HUD)" to avgSimMs,
                 "Projector + Depth Sort + Pass Prep" to avgProjMs,
@@ -410,5 +430,7 @@ class PerfBenchmarkTest {
         assertTrue("Expected finite average frame time", avgMs.isFinite() && avgMs > 0f)
         assertTrue("Expected zero runaway heap leak across 10 restarts (delta=${heapDeltaMb}MB)", abs(heapDeltaMb) <= 32L)
         assertTrue("PerfMonitor sanity", PerfMonitor.MIN_DYNAMIC_SCALE == 0.60f)
+        assertEquals("60 Hz pacing over a 120 Hz display should request half the callbacks", 10_800, renderRequests60)
+        assertEquals("30 Hz pacing over a 120 Hz display should request one quarter", 5_400, renderRequests30)
     }
 }

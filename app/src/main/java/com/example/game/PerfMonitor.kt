@@ -24,6 +24,22 @@ class PerfMonitor {
     private var elapsedClockSec = 0f
     private var statsRefreshAccum = 0f
 
+    // Actual renderer callback cadence. The game-loop clock can stay on schedule while the GL
+    // surface misses frames, so the overlay reports these samples whenever rendering is active.
+    private val presentedFrameRingMs = FloatArray(RING_CAPACITY)
+    private val presentedFrameRingAgeSec = FloatArray(RING_CAPACITY)
+    private val presentedSortScratch = FloatArray(RING_CAPACITY)
+    private var presentedRingCursor = 0
+    private var presentedRingFilled = 0
+    private var presentedElapsedSec = 0f
+    private var presentedRefreshAccum = 0f
+    private var presentedWindowCount = 0
+    @Volatile var presentedFps: Int = 0
+        private set
+    @Volatile private var presentedAvgMs: Float = 16.7f
+    @Volatile private var presentedP95Ms: Float = 16.7f
+    @Volatile private var presentedWorst10sMs: Float = 16.7f
+
     // Smoothed per-stage timings (ms)
     var inputMs: Float = 0f
         private set
@@ -112,6 +128,44 @@ class PerfMonitor {
         }
     }
 
+    /** Records an actual Canvas/GL renderer callback interval for the visible frame statistics. */
+    fun recordPresentedFrame(dtSec: Float) {
+        if (dtSec <= 0.0005f || dtSec > 0.25f) return
+        presentedElapsedSec += dtSec
+        presentedFrameRingMs[presentedRingCursor] = dtSec * 1000f
+        presentedFrameRingAgeSec[presentedRingCursor] = presentedElapsedSec
+        presentedRingCursor = (presentedRingCursor + 1) % RING_CAPACITY
+        if (presentedRingFilled < RING_CAPACITY) presentedRingFilled++
+        presentedRefreshAccum += dtSec
+        if (presentedRefreshAccum >= 0.25f) {
+            presentedRefreshAccum = 0f
+            recomputePresentedWindowStats()
+        }
+    }
+
+    private fun recomputePresentedWindowStats() {
+        val cutoff = presentedElapsedSec - WORST_WINDOW_SEC
+        var count = 0
+        var sum = 0f
+        var worst = 0f
+        for (i in 0 until presentedRingFilled) {
+            if (presentedFrameRingAgeSec[i] >= cutoff) {
+                val value = presentedFrameRingMs[i]
+                presentedSortScratch[count++] = value
+                sum += value
+                if (value > worst) worst = value
+            }
+        }
+        if (count == 0) return
+        presentedWindowCount = count
+        presentedFps = if (sum > 0.0001f) (count * 1000f / sum).toInt().coerceIn(1, 240) else 60
+        presentedAvgMs = sum / count
+        presentedWorst10sMs = worst
+        shellSort(presentedSortScratch, count)
+        val p95Idx = ((count - 1) * 0.95f).toInt().coerceIn(0, count - 1)
+        presentedP95Ms = presentedSortScratch[p95Idx]
+    }
+
     fun recordFrame(dt: Float, currentQuality: GraphicsQuality, isRacing: Boolean) {
         if (dt <= 0.0005f || dt > 0.25f) return
         val dtMs = dt * 1000f
@@ -145,18 +199,20 @@ class PerfMonitor {
             scaleAdjustAccum += dt
             if (scaleAdjustAccum >= SCALE_STEP_INTERVAL_SEC) {
                 scaleAdjustAccum = 0f
+                val governorFps = if (presentedFps > 0) minOf(currentFps, presentedFps) else currentFps
                 val downTarget = if (fpsLimit == FpsLimit.CAP_30 || batterySaverActive) 26 else SCALE_DOWN_FPS
                 val upTarget = if (fpsLimit == FpsLimit.CAP_30 || batterySaverActive) 29 else SCALE_UP_FPS
-                if (currentFps < downTarget && dynamicScale > MIN_DYNAMIC_SCALE) {
+                if (governorFps < downTarget && dynamicScale > MIN_DYNAMIC_SCALE) {
                     dynamicScale = (dynamicScale - SCALE_STEP).coerceAtLeast(MIN_DYNAMIC_SCALE)
-                } else if (currentFps >= upTarget && dynamicScale < MAX_DYNAMIC_SCALE) {
+                } else if (governorFps >= upTarget && dynamicScale < MAX_DYNAMIC_SCALE) {
                     dynamicScale = (dynamicScale + SCALE_STEP * 0.6f).coerceAtMost(MAX_DYNAMIC_SCALE)
                 }
             }
         }
 
+        val governorFps = if (presentedFps > 0) minOf(currentFps, presentedFps) else currentFps
         if (isRacing && currentQuality.lowerTier() != null && dismissedForQuality != currentQuality) {
-            if (currentFps < LOW_FPS_THRESHOLD) {
+            if (governorFps < LOW_FPS_THRESHOLD) {
                 lowFpsDurationSec += dt
             } else {
                 lowFpsDurationSec = (lowFpsDurationSec - dt * 0.5f).coerceAtLeast(0f)
@@ -170,7 +226,7 @@ class PerfMonitor {
             thermalCooldownSec = (thermalCooldownSec - dt).coerceAtLeast(0f)
             thermalLowFpsSec = 0f
         } else if (isRacing && currentQuality.lowerTier() != null && !batterySaverActive) {
-            if (currentFps < THERMAL_LOW_FPS) {
+            if (governorFps < THERMAL_LOW_FPS) {
                 thermalLowFpsSec += dt
             } else {
                 thermalLowFpsSec = (thermalLowFpsSec - dt * 0.4f).coerceAtLeast(0f)
@@ -250,6 +306,17 @@ class PerfMonitor {
         ringFilled = 0
         elapsedClockSec = 0f
         statsRefreshAccum = 0f
+        presentedFrameRingMs.fill(0f)
+        presentedFrameRingAgeSec.fill(0f)
+        presentedRingCursor = 0
+        presentedRingFilled = 0
+        presentedElapsedSec = 0f
+        presentedRefreshAccum = 0f
+        presentedWindowCount = 0
+        presentedFps = 0
+        presentedAvgMs = 16.7f
+        presentedP95Ms = 16.7f
+        presentedWorst10sMs = 16.7f
         currentFps = 60
         avgFrameMs = 16.7f
         p95FrameMs = 16.7f
@@ -286,10 +353,10 @@ class PerfMonitor {
     }
 
     fun snapshot(currentQuality: GraphicsQuality): PerfSnapshot = PerfSnapshot(
-        fps = currentFps,
-        avgFrameMs = avgFrameMs,
-        p95FrameMs = p95FrameMs,
-        worstFrame10sMs = worstFrame10sMs,
+        fps = if (presentedWindowCount > 0) presentedFps else currentFps,
+        avgFrameMs = if (presentedWindowCount > 0) presentedAvgMs else avgFrameMs,
+        p95FrameMs = if (presentedWindowCount > 0) presentedP95Ms else p95FrameMs,
+        worstFrame10sMs = if (presentedWindowCount > 0) presentedWorst10sMs else worstFrame10sMs,
         inputMs = inputMs,
         physicsMs = physicsMs,
         aiMs = aiMs,

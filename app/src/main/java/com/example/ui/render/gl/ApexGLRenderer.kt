@@ -47,6 +47,11 @@ class ApexGLRenderer(
     @Volatile var photoYaw: Float = 0f
     @Volatile var photoPitch: Float = 0.32f
     @Volatile var photoDist: Float = 11.5f
+    @Volatile private var surfaceScale: Float = 1.0f
+
+    fun setSurfaceScale(scale: Float) {
+        surfaceScale = scale.coerceIn(0.60f, 1.0f)
+    }
 
     // Showroom live turntable state
     @Volatile var srTeamId: String = "velo"
@@ -200,7 +205,8 @@ class ApexGLRenderer(
     override fun onDrawFrame(gl: GL10?) {
         if (!glReady) return
         val now = System.nanoTime()
-        val dt = if (lastFrameNs == 0L) 1f / 60f else ((now - lastFrameNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+        val frameIntervalSec = if (lastFrameNs == 0L) 1f / 60f else ((now - lastFrameNs) / 1_000_000_000f).coerceIn(0.001f, 0.25f)
+        val dt = frameIntervalSec.coerceAtMost(0.05f)
         lastFrameNs = now
         animTimeSec += dt
         frameDraws = 0; frameTris = 0
@@ -211,6 +217,7 @@ class ApexGLRenderer(
             drawShowroomFrame()
         } else {
             val eng = engine ?: return
+            eng.perfMonitor.recordPresentedFrame(frameIntervalSec)
             drawRaceFrame(eng, now)
         }
     }
@@ -369,7 +376,9 @@ class ApexGLRenderer(
         uploadGlobalPbr(camX, camY, camZ, atm, weather, fogDen, exposure)
         Matrix.setIdentityM(modelMat, 0)
         setModelUniforms()
+        val ambientStartNs = System.nanoTime()
         drawTrackWorld(eng.phase, eng.countdownLights, atm)
+        val ambientNs = System.nanoTime() - ambientStartNs
 
         // 3. All 4 Smooth-Normal 15.9k-triangle F1 Cars + Contact Shadows
         val cars = eng.cars
@@ -405,13 +414,20 @@ class ApexGLRenderer(
         }
 
         // 4. Soft Camera-Facing 3D Particles (smoke, rooster-tail spray, sparks, dust, exhaust flames) + Wind-Slanted Rain
+        val particlesStartNs = System.nanoTime()
         drawParticlesAndRain(eng, camX, camY, camZ, tgtX - camX, tgtY - camY, tgtZ - camZ, weather)
+        val particlesNs = System.nanoTime() - particlesStartNs
 
-        val renderMs = (System.nanoTime() - startNs)
+        val renderMs = (System.nanoTime() - startNs - ambientNs - particlesNs).coerceAtLeast(0L)
         eng.perfMonitor.drawOps = frameDraws
         eng.perfMonitor.triangles = frameTris
         eng.perfMonitor.renderWidthPx = viewportW
         eng.perfMonitor.renderHeightPx = viewportH
+        eng.perfMonitor.pixelRatio = surfaceScale
+        eng.perfMonitor.geometriesCount = trackBatch.geometryCount + carBatch.geometryCount + 3
+        eng.perfMonitor.texturesCount = textures.textureCount
+        eng.perfMonitor.recordStage(com.example.game.PerfMonitor.PerfStage.AMBIENT_ACTORS, ambientNs)
+        eng.perfMonitor.recordStage(com.example.game.PerfMonitor.PerfStage.PARTICLES, particlesNs)
         eng.perfMonitor.recordStage(com.example.game.PerfMonitor.PerfStage.RENDER_SUBMIT, renderMs)
     }
 
