@@ -23,6 +23,16 @@ class PerfMonitor {
     private var ringFilled = 0
     private var elapsedClockSec = 0f
     private var statsRefreshAccum = 0f
+    private val frameStageNs = LongArray(PerfStage.entries.size)
+    private var frameStageSampleOpen = false
+    private val frameTimedStages = arrayOf(
+        PerfStage.INPUT,
+        PerfStage.PHYSICS,
+        PerfStage.AI,
+        PerfStage.RACE_LOGIC,
+        PerfStage.HUD_COMPOSE,
+        PerfStage.PARTICLES
+    )
 
     // Actual renderer callback cadence. The game-loop clock can stay on schedule while the GL
     // surface misses frames, so the overlay reports these samples whenever rendering is active.
@@ -113,6 +123,25 @@ class PerfMonitor {
             PerfStage.PARTICLES -> particlesMs += (ms - particlesMs) * blend
             PerfStage.AMBIENT_ACTORS -> ambientActorsMs += (ms - ambientActorsMs) * blend
         }
+    }
+
+    /** Starts one display-frame sample; fixed-step work is summed until endFrameStageSample(). */
+    fun beginFrameStageSample() {
+        frameStageNs.fill(0L)
+        frameStageSampleOpen = true
+    }
+
+    /** Adds a substep or once-per-frame CPU slice to this display-frame's measured cost. */
+    fun accumulateFrameStage(stage: PerfStage, elapsedNs: Long) {
+        if (elapsedNs <= 0L) return
+        if (frameStageSampleOpen) frameStageNs[stage.ordinal] += elapsedNs else recordStage(stage, elapsedNs)
+    }
+
+    /** Smooths summed frame costs, including zero-cost frames between 30 Hz AI/10 Hz HUD work. */
+    fun endFrameStageSample() {
+        if (!frameStageSampleOpen) return
+        frameStageSampleOpen = false
+        for (stage in frameTimedStages) recordStage(stage, frameStageNs[stage.ordinal])
     }
 
     fun recordStageRaw(stage: PerfStage, elapsedMs: Float) {
@@ -306,6 +335,8 @@ class PerfMonitor {
         ringFilled = 0
         elapsedClockSec = 0f
         statsRefreshAccum = 0f
+        frameStageNs.fill(0L)
+        frameStageSampleOpen = false
         presentedFrameRingMs.fill(0f)
         presentedFrameRingAgeSec.fill(0f)
         presentedRingCursor = 0

@@ -420,6 +420,9 @@ class PerfBenchmarkTest {
             sortedStages.forEachIndexed { i, pair ->
                 appendLine("RANK_${i + 1}=${pair.first}:${"%.4f".format(Locale.US, pair.second)}ms")
             }
+            engine.perfMonitor.topBottleneckSummary().forEachIndexed { i, stage ->
+                appendLine("MEASURED_STAGE_RANK_${i + 1}=$stage")
+            }
         }
         println("=== PERF BENCHMARK ($phase) ===\n$summary")
 
