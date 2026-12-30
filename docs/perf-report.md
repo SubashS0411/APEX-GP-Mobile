@@ -11,14 +11,14 @@ The in-app 3-minute race profiler is available in a release build through the pa
 | Metric | Before | After |
 |---|---:|---:|
 | Simulated frames | 10800 | 10800 |
-| Average game-loop CPU time / frame | 0.0452 ms | 0.0409 ms |
-| P95 game-loop CPU time | 0.1055 ms | 0.1044 ms |
-| P99 game-loop CPU time | 0.2733 ms | 0.1489 ms |
-| Worst host CPU sample | 3.0628 ms | 3.4672 ms |
+| Average game-loop CPU time / frame | 0.0452 ms | 0.4951 ms |
+| P95 game-loop CPU time | 0.1055 ms | 1.1336 ms |
+| P99 game-loop CPU time | 0.2733 ms | 3.5711 ms |
+| Worst host CPU sample | 3.0628 ms | 31.9600 ms |
 | Host CPU samples over 33 ms / 50 ms | 0 / 0 | 0 / 0 |
-| Simulation CPU time / frame | 0.0371 ms | 0.0312 ms |
-| Scenery lookup / frame | 0.0010 ms (39 checks) | 0.0009 ms (39 checks) |
-| Particle/skid scan / frame | 0.0014 ms (265 slots) | 0.0015 ms (265 slots) |
+| Simulation CPU time / frame | 0.0371 ms | 0.4602 ms |
+| Scenery lookup / frame | 0.0010 ms (39 checks) | 0.0021 ms (39 checks) |
+| Particle/skid scan / frame | 0.0014 ms (265 slots) | 0.0076 ms (265 slots) |
 | Retained heap delta after 10 restarts | 0 MB | 0 MB |
 
 The host CPU timings are not device frame timings; small differences are JVM scheduling/JIT noise. The render-pacer count is deterministic: at 120 Hz, continuous rendering requested 21,600 callbacks per 3 minutes; the 60 FPS schedule requests 10800 (50% fewer) and the 30 FPS Battery Saver schedule requests 5400 (75% fewer). This directly cuts unnecessary GL submissions on high-refresh phones.
@@ -27,13 +27,13 @@ The host CPU timings are not device frame timings; small differences are JVM sch
 
 These are summed per display-frame stage samples from the headless race. OpenGL rendering is not part of this host benchmark, so the measured on-device render stages require the in-app run.
 
-1. Physics: 1.51 µs/frame
-2. Race Logic: 0.91 µs/frame
-3. Particles/FX: 0.61 µs/frame
-4. AI: 0.54 µs/frame
-5. Input: 0.39 µs/frame
+1. Physics: 26.33 us/frame
+2. Race Logic: 15.79 us/frame
+3. Input: 7.27 us/frame
+4. Particles/FX: 5.80 us/frame
+5. HUD/Compose: 2.46 us/frame
 
-Other headless race costs: simulation 0.0312 ms/frame; projector, depth sort and pass preparation 0.0061 ms/frame; scenery lookup 0.0009 ms/frame; particle/skid scan 0.0015 ms/frame.
+Other headless race costs: simulation 0.4602 ms/frame; projector, depth sort and pass preparation 0.0199 ms/frame; scenery lookup 0.0021 ms/frame; particle/skid scan 0.0076 ms/frame.
 
 ## Implemented fixes
 

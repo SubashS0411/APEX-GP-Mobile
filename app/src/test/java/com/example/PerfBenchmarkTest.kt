@@ -29,6 +29,26 @@ import kotlin.math.abs
 class PerfBenchmarkTest {
 
     @Test
+    fun presentationBenchmarkCountsStallsAboveQuarterSecond() {
+        val monitor = PerfMonitor()
+        monitor.beginPresentationBenchmark()
+        monitor.drawOps = 150
+        monitor.triangles = 100_000
+        monitor.recordPresentedFrame(1f / 60f)
+        monitor.recordPresentedFrame(0.040f)
+        monitor.recordPresentedFrame(0.300f)
+
+        val stats = monitor.endPresentationBenchmark() ?: error("expected presented frame samples")
+        assertEquals(3, stats.totalFrames)
+        assertEquals(2, stats.framesOver33ms)
+        assertEquals(1, stats.framesOver50ms)
+        assertEquals(300f, stats.worstFrameMs, 0.001f)
+        assertEquals(300f, stats.p95FrameMs, 0.001f)
+        assertEquals(150, stats.avgDrawOps)
+        assertEquals(100_000, stats.avgTriangles)
+    }
+
+    @Test
     fun runThreeMinuteAutoPilotBenchmarkAndLeakCheck() {
         val phase = System.getenv("PERF_PHASE") ?: System.getProperty("perf.phase") ?: "after"
         val isBefore = phase.equals("before", ignoreCase = true)

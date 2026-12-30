@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sin
@@ -507,6 +508,7 @@ class GameEngine(
         _benchSummary.value = null
         onBenchComplete = onFinished
         perfMonitor.reset()
+        perfMonitor.beginPresentationBenchmark()
         showPerfOverlay = true
         paused = false
         showBanner("3-MIN AUTO BENCHMARK", false, 2.2f)
@@ -528,22 +530,23 @@ class GameEngine(
     private fun finishBenchmark() {
         benchActive = false
         touchSteer = 0f; touchThrottle = 0f; touchBrake = 0f; touchBoost = false
+        val presented = perfMonitor.endPresentationBenchmark()
         val count = benchFrames.coerceAtLeast(1)
         val avgMs = (benchSumMs / count).toFloat()
         val sampleN = benchSampleCount.coerceAtLeast(1)
         benchFrameSamples.sort(0, benchSampleCount)
-        val p95Ms = benchFrameSamples[((sampleN - 1) * 0.95f).toInt().coerceIn(0, sampleN - 1)]
+        val p95Ms = benchFrameSamples[(ceil(sampleN * 0.95).toInt() - 1).coerceIn(0, sampleN - 1)]
         val summary = BenchSummary(
             elapsedSec = benchElapsedSec,
-            totalFrames = benchFrames,
-            avgFps = if (avgMs > 0.01f) (1000f / avgMs).toInt().coerceIn(1, 120) else 60,
-            avgFrameMs = avgMs,
-            p95FrameMs = p95Ms,
-            worstFrameMs = benchWorstMs,
-            framesOver33ms = benchOver33,
-            framesOver50ms = benchOver50,
-            avgDrawOps = (benchDrawSum / count).toInt(),
-            avgTriangles = (benchTriSum / count).toInt(),
+            totalFrames = presented?.totalFrames ?: benchFrames,
+            avgFps = presented?.avgFps ?: if (avgMs > 0.01f) (1000f / avgMs).toInt().coerceIn(1, 120) else 60,
+            avgFrameMs = presented?.avgFrameMs ?: avgMs,
+            p95FrameMs = presented?.p95FrameMs ?: p95Ms,
+            worstFrameMs = presented?.worstFrameMs ?: benchWorstMs,
+            framesOver33ms = presented?.framesOver33ms ?: benchOver33,
+            framesOver50ms = presented?.framesOver50ms ?: benchOver50,
+            avgDrawOps = presented?.avgDrawOps ?: (benchDrawSum / count).toInt(),
+            avgTriangles = presented?.avgTriangles ?: (benchTriSum / count).toInt(),
             peakHeapMb = benchPeakHeapMb,
             topBottlenecks = perfMonitor.topBottleneckSummary()
         )

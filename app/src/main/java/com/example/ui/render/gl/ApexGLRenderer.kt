@@ -132,7 +132,7 @@ class ApexGLRenderer(
     private var viewportW = 1280
     private var viewportH = 720
     private var animTimeSec = 0f
-    private var lastFrameNs = 0L
+    @Volatile private var lastFrameNs = 0L
     private var frameDraws = 0
     private var frameTris = 0
 
@@ -205,7 +205,7 @@ class ApexGLRenderer(
     override fun onDrawFrame(gl: GL10?) {
         if (!glReady) return
         val now = System.nanoTime()
-        val frameIntervalSec = if (lastFrameNs == 0L) 1f / 60f else ((now - lastFrameNs) / 1_000_000_000f).coerceIn(0.001f, 0.25f)
+        val frameIntervalSec = if (lastFrameNs == 0L) 1f / 60f else ((now - lastFrameNs) / 1_000_000_000f).coerceAtLeast(0.001f)
         val dt = frameIntervalSec.coerceAtMost(0.05f)
         lastFrameNs = now
         animTimeSec += dt
@@ -217,9 +217,13 @@ class ApexGLRenderer(
             drawShowroomFrame()
         } else {
             val eng = engine ?: return
-            eng.perfMonitor.recordPresentedFrame(frameIntervalSec)
             drawRaceFrame(eng, now)
+            eng.perfMonitor.recordPresentedFrame(frameIntervalSec)
         }
+    }
+
+    fun resetFrameClock() {
+        lastFrameNs = 0L
     }
 
     private fun drawShowroomFrame() {

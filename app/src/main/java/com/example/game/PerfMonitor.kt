@@ -1,6 +1,19 @@
 package com.example.game
 
 import java.util.Locale
+import kotlin.math.ceil
+
+data class PresentedFrameBenchmarkStats(
+    val totalFrames: Int,
+    val avgFps: Int,
+    val avgFrameMs: Float,
+    val p95FrameMs: Float,
+    val worstFrameMs: Float,
+    val framesOver33ms: Int,
+    val framesOver50ms: Int,
+    val avgDrawOps: Int,
+    val avgTriangles: Int
+)
 
 /**
  * High-precision frame-time profiler & thermal governor.
@@ -45,6 +58,15 @@ class PerfMonitor {
     private var presentedElapsedSec = 0f
     private var presentedRefreshAccum = 0f
     private var presentedWindowCount = 0
+    private val presentationBenchmarkSamplesMs = FloatArray(BENCH_FRAME_CAPACITY)
+    private var presentationBenchmarkActive = false
+    private var presentationBenchmarkCount = 0
+    private var presentationBenchmarkSumMs = 0.0
+    private var presentationBenchmarkWorstMs = 0f
+    private var presentationBenchmarkOver33 = 0
+    private var presentationBenchmarkOver50 = 0
+    private var presentationBenchmarkDrawSum = 0L
+    private var presentationBenchmarkTriangleSum = 0L
     @Volatile var presentedFps: Int = 0
         private set
     @Volatile private var presentedAvgMs: Float = 16.7f
@@ -164,17 +186,59 @@ class PerfMonitor {
 
     /** Records an actual Canvas/GL renderer callback interval for the visible frame statistics. */
     fun recordPresentedFrame(dtSec: Float) {
-        if (dtSec <= 0.0005f || dtSec > 0.25f) return
+        if (dtSec <= 0.0005f) return
         presentedElapsedSec += dtSec
         presentedFrameRingMs[presentedRingCursor] = dtSec * 1000f
         presentedFrameRingAgeSec[presentedRingCursor] = presentedElapsedSec
         presentedRingCursor = (presentedRingCursor + 1) % RING_CAPACITY
         if (presentedRingFilled < RING_CAPACITY) presentedRingFilled++
         presentedRefreshAccum += dtSec
+        if (presentationBenchmarkActive && presentationBenchmarkCount < presentationBenchmarkSamplesMs.size) {
+            val frameMs = dtSec * 1000f
+            presentationBenchmarkSamplesMs[presentationBenchmarkCount++] = frameMs
+            presentationBenchmarkSumMs += frameMs
+            if (frameMs > presentationBenchmarkWorstMs) presentationBenchmarkWorstMs = frameMs
+            if (frameMs > 33.33f) presentationBenchmarkOver33++
+            if (frameMs > 50f) presentationBenchmarkOver50++
+            presentationBenchmarkDrawSum += drawOps.toLong()
+            presentationBenchmarkTriangleSum += triangles.toLong()
+        }
         if (presentedRefreshAccum >= 0.25f) {
             presentedRefreshAccum = 0f
             recomputePresentedWindowStats()
         }
+    }
+
+    fun beginPresentationBenchmark() {
+        presentationBenchmarkActive = true
+        presentationBenchmarkCount = 0
+        presentationBenchmarkSumMs = 0.0
+        presentationBenchmarkWorstMs = 0f
+        presentationBenchmarkOver33 = 0
+        presentationBenchmarkOver50 = 0
+        presentationBenchmarkDrawSum = 0L
+        presentationBenchmarkTriangleSum = 0L
+    }
+
+    fun endPresentationBenchmark(): PresentedFrameBenchmarkStats? {
+        if (!presentationBenchmarkActive) return null
+        presentationBenchmarkActive = false
+        val count = presentationBenchmarkCount
+        if (count == 0) return null
+        presentationBenchmarkSamplesMs.sort(0, count)
+        val avgMs = (presentationBenchmarkSumMs / count).toFloat()
+        val p95Index = (ceil(count * 0.95).toInt() - 1).coerceIn(0, count - 1)
+        return PresentedFrameBenchmarkStats(
+            totalFrames = count,
+            avgFps = if (presentationBenchmarkSumMs > 0.01) (count * 1000.0 / presentationBenchmarkSumMs).toInt().coerceIn(1, 240) else 60,
+            avgFrameMs = avgMs,
+            p95FrameMs = presentationBenchmarkSamplesMs[p95Index],
+            worstFrameMs = presentationBenchmarkWorstMs,
+            framesOver33ms = presentationBenchmarkOver33,
+            framesOver50ms = presentationBenchmarkOver50,
+            avgDrawOps = (presentationBenchmarkDrawSum / count).toInt(),
+            avgTriangles = (presentationBenchmarkTriangleSum / count).toInt()
+        )
     }
 
     private fun recomputePresentedWindowStats() {
@@ -196,7 +260,7 @@ class PerfMonitor {
         presentedAvgMs = sum / count
         presentedWorst10sMs = worst
         shellSort(presentedSortScratch, count)
-        val p95Idx = ((count - 1) * 0.95f).toInt().coerceIn(0, count - 1)
+        val p95Idx = (ceil(count * 0.95).toInt() - 1).coerceIn(0, count - 1)
         presentedP95Ms = presentedSortScratch[p95Idx]
     }
 
@@ -288,7 +352,7 @@ class PerfMonitor {
         worstFrame10sMs = worst
         // Insertion/shell sort subset in place for exact p95 without allocating
         shellSort(sortScratch, count)
-        val p95Idx = ((count - 1) * 0.95f).toInt().coerceIn(0, count - 1)
+        val p95Idx = (ceil(count * 0.95).toInt() - 1).coerceIn(0, count - 1)
         p95FrameMs = sortScratch[p95Idx]
     }
 
@@ -349,6 +413,14 @@ class PerfMonitor {
         presentedElapsedSec = 0f
         presentedRefreshAccum = 0f
         presentedWindowCount = 0
+        presentationBenchmarkActive = false
+        presentationBenchmarkCount = 0
+        presentationBenchmarkSumMs = 0.0
+        presentationBenchmarkWorstMs = 0f
+        presentationBenchmarkOver33 = 0
+        presentationBenchmarkOver50 = 0
+        presentationBenchmarkDrawSum = 0L
+        presentationBenchmarkTriangleSum = 0L
         presentedFps = 0
         presentedAvgMs = 16.7f
         presentedP95Ms = 16.7f
@@ -451,6 +523,7 @@ class PerfMonitor {
 
     companion object {
         private const val RING_CAPACITY = 1200
+        private const val BENCH_FRAME_CAPACITY = 24_000
         private const val WORST_WINDOW_SEC = 10.0f
         const val LOW_FPS_THRESHOLD = 40
         const val LOW_FPS_TRIGGER_SEC = 5.0f
