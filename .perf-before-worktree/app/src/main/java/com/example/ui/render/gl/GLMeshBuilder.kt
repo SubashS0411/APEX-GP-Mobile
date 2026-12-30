@@ -129,7 +129,6 @@ class GLCarBatch {
     var wheelNutRear: GLMesh? = null
     var brakeDiscMesh: GLMesh? = null
     var totalTris: Int = 0
-    val geometryCount: Int get() = staticParts.size + 18
 
     fun buildFromShowroomModel() {
         val mesh = CarModel3D.lod0Showroom
@@ -308,7 +307,6 @@ class GLTrackBatch {
     var gantryBulbs = Array(5) { GLMesh(0, 0, 0) }
     var pitFloorMesh: GLMesh? = null
     var totalTris: Int = 0
-    val geometryCount: Int get() = 15 + gantryBulbs.size
 
     fun build(track: TrackGenerator) {
         val sp = track.samples

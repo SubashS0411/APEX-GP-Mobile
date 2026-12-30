@@ -574,7 +574,6 @@ class GameEngine(
         } else baseDt
 
         perfMonitor.recordFrame(rawDt, quality, !demoMode && phase != RacePhase.FINISHED)
-        perfMonitor.beginFrameStageSample()
         perfMonitor.consumeThermalStepDown(quality)?.let { lower ->
             applyQuality(lower)
             onThermalStepDown?.invoke(lower)
@@ -625,7 +624,7 @@ class GameEngine(
             particleAccum = 0f
         }
         particles.step(dt)
-        perfMonitor.accumulateFrameStage(PerfMonitor.PerfStage.PARTICLES, System.nanoTime() - pStartNs)
+        perfMonitor.recordStage(PerfMonitor.PerfStage.PARTICLES, System.nanoTime() - pStartNs)
 
         if (impactFlash > 0f) {
             impactFlash = (impactFlash - dt * 3.8f).coerceAtLeast(0f)
@@ -669,7 +668,6 @@ class GameEngine(
                 }
             }
             if (benchElapsedSec >= BENCH_DURATION_SEC) {
-                perfMonitor.endFrameStageSample()
                 finishBenchmark()
                 return
             }
@@ -680,9 +678,8 @@ class GameEngine(
             hudAccum = 0f
             val hStartNs = System.nanoTime()
             pushHud()
-            perfMonitor.accumulateFrameStage(PerfMonitor.PerfStage.HUD_COMPOSE, System.nanoTime() - hStartNs)
+            perfMonitor.recordStage(PerfMonitor.PerfStage.HUD_COMPOSE, System.nanoTime() - hStartNs)
         }
-        perfMonitor.endFrameStageSample()
     }
 
     private fun fixedStep(dt: Float) {
@@ -774,8 +771,8 @@ class GameEngine(
             }
         }
         val inputElapsed = (System.nanoTime() - inputStartNs) - aiNs
-        if (inputElapsed > 0L) perfMonitor.accumulateFrameStage(PerfMonitor.PerfStage.INPUT, inputElapsed)
-        if (runAiTick) perfMonitor.accumulateFrameStage(PerfMonitor.PerfStage.AI, aiNs)
+        if (inputElapsed > 0L) perfMonitor.recordStage(PerfMonitor.PerfStage.INPUT, inputElapsed)
+        if (runAiTick) perfMonitor.recordStage(PerfMonitor.PerfStage.AI, aiNs)
 
         val physStartNs = System.nanoTime()
         val physPhase = if (demoMode) RacePhase.RACING else phase
@@ -885,7 +882,7 @@ class GameEngine(
             }
         }
         val physElapsed = (System.nanoTime() - physStartNs) - raceLogicNs
-        if (physElapsed > 0L) perfMonitor.accumulateFrameStage(PerfMonitor.PerfStage.PHYSICS, physElapsed)
+        if (physElapsed > 0L) perfMonitor.recordStage(PerfMonitor.PerfStage.PHYSICS, physElapsed)
 
         // Update live positions & gaps using zero-allocation insertion sort
         val rLeadStart = System.nanoTime()
@@ -902,7 +899,7 @@ class GameEngine(
             }
         }
         raceLogicNs += System.nanoTime() - rLeadStart
-        perfMonitor.accumulateFrameStage(PerfMonitor.PerfStage.RACE_LOGIC, raceLogicNs)
+        perfMonitor.recordStage(PerfMonitor.PerfStage.RACE_LOGIC, raceLogicNs)
     }
 
     private fun emitParticles() {

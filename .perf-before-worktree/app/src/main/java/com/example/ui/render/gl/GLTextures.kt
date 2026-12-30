@@ -34,13 +34,6 @@ class GLTextures {
 
     private val allIds = IntArray(9)
 
-    val textureCount: Int
-        get() {
-            var count = 0
-            for (id in allIds) if (id != 0) count++
-            return count
-        }
-
     fun createAll() {
         asphaltId = uploadBitmap(genAsphalt(512), repeatS = true, repeatT = true)
         kerbId = uploadBitmap(genKerb(256), repeatS = false, repeatT = true)

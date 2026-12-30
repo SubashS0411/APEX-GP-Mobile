@@ -12,14 +12,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.view.PixelCopy
-import android.view.FrameMetrics
-import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -40,8 +35,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
@@ -51,7 +44,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.game.AppScreen
 import com.example.game.CameraMode
-import com.example.game.PerfMonitor
 import com.example.ui.hud.BenchSummaryDialog
 import com.example.ui.hud.PhotoModeOverlay
 import com.example.ui.hud.RaceHud
@@ -99,7 +91,6 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     val useGl3 = remember(view.context) { supportsGlEs3(view.context) }
     val glRenderer = remember(useGl3) { if (useGl3) ApexGLRenderer(isShowroom = false) else null }
     val density = LocalDensity.current.density
-    val perfTapCornerPx = 64f * density
     val uiScope = rememberCoroutineScope()
     var frameNanos by remember { mutableLongStateOf(0L) }
     var steerLeftHeld by remember { mutableLongStateOf(0L) }
@@ -109,22 +100,8 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     var photoDist by remember { mutableFloatStateOf(11.5f) }
     var photoSaveStatus by remember { mutableStateOf<String?>(null) }
 
-    val launchUri = remember(view.context) { findActivity(view.context)?.intent?.data }
-    val perfRequestedAtLaunch = remember(launchUri) { launchUri?.getQueryParameter("perf") == "1" }
-    val benchRequestedAtLaunch = remember(launchUri) { launchUri?.getQueryParameter("bench") == "1" }
-
-    LaunchedEffect(vm, perfRequestedAtLaunch) {
-        if (perfRequestedAtLaunch) vm.engine.setPerfOverlayVisible(true)
-    }
-    LaunchedEffect(vm, screen, benchRequestedAtLaunch) {
-        if (benchRequestedAtLaunch && screen != AppScreen.LOADING && !vm.engine.benchActive) {
-            if (screen != AppScreen.RACING) vm.launchQuickRace()
-            vm.startThreeMinBenchmark()
-        }
-    }
-
     SideEffect {
-        if (glRenderer == null) vm.engine.perfMonitor.pixelRatio = 1f
+        vm.engine.perfMonitor.pixelRatio = density
         glRenderer?.let {
             it.engine = vm.engine
             it.photoMode = photoMode
@@ -136,27 +113,6 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
 
     DisposableEffect(renderer) {
         onDispose { renderer.dispose() }
-    }
-
-    // On the real GL route, Android's window metrics isolate Compose/View measure and draw cost
-    // from the separate GLSurfaceView render thread. The 2D fallback keeps the HUD state-push timer.
-    DisposableEffect(vm.engine, view, glRenderer) {
-        val activity = findActivity(view.context)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || activity == null || glRenderer == null) {
-            onDispose { vm.engine.perfMonitor.hudMeasuredByWindowFrames = false }
-        } else {
-            val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
-                val uiNs = metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION) +
-                    metrics.getMetric(FrameMetrics.DRAW_DURATION)
-                vm.engine.perfMonitor.recordStage(PerfMonitor.PerfStage.HUD_COMPOSE, uiNs)
-            }
-            vm.engine.perfMonitor.hudMeasuredByWindowFrames = true
-            activity.window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
-            onDispose {
-                activity.window.removeOnFrameMetricsAvailableListener(listener)
-                vm.engine.perfMonitor.hudMeasuredByWindowFrames = false
-            }
-        }
     }
 
     // 60 fps simulation & Canvas frame pump decoupled from Compose HUD state (10 Hz), honoring 30/60 FPS caps across 60/90/120 Hz panels
@@ -234,31 +190,6 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
         modifier = Modifier
             .fillMaxSize()
             .focusable()
-            .pointerInput(vm, perfTapCornerPx) {
-                var tapCount = 0
-                var firstTapMs = 0L
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                        ?: return@awaitEachGesture
-                    val inTopLeftCorner = down.position.x <= perfTapCornerPx && down.position.y <= perfTapCornerPx &&
-                        up.position.x <= perfTapCornerPx && up.position.y <= perfTapCornerPx
-                    if (inTopLeftCorner && up.uptimeMillis - down.uptimeMillis <= 350L) {
-                        if (tapCount == 0 || up.uptimeMillis - firstTapMs > 850L) {
-                            tapCount = 1
-                            firstTapMs = up.uptimeMillis
-                        } else {
-                            tapCount++
-                        }
-                        if (tapCount == 3) {
-                            vm.togglePerfOverlay()
-                            tapCount = 0
-                        }
-                    } else {
-                        tapCount = 0
-                    }
-                }
-            }
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.F3) {
                     vm.togglePerfOverlay()

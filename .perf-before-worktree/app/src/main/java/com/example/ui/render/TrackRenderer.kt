@@ -44,7 +44,6 @@ class TrackRenderer {
     private val carDepths = FloatArray(4)
     private val stats = IntArray(2) // [0] = drawOps, [1] = triangles
     private val skyEnvCache = SkyEnvironmentCache()
-    private var lastPresentedDrawNs = 0L
 
     // Reused native Canvas paints & batched layer paths (zero steady-state GC allocation)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -185,10 +184,6 @@ class TrackRenderer {
         val renderStartNs = System.nanoTime()
         val w = scope.size.width; val h = scope.size.height
         if (w < 10f || h < 10f) return
-        if (lastPresentedDrawNs != 0L) {
-            perfMonitor.recordPresentedFrame((renderStartNs - lastPresentedDrawNs) / 1_000_000_000f)
-        }
-        lastPresentedDrawNs = renderStartNs
         stats[0] = 0; stats[1] = 0
 
         CarTextureAtlas.applyQuality(quality)
