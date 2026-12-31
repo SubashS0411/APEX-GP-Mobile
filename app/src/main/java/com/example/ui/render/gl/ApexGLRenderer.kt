@@ -287,6 +287,7 @@ class ApexGLRenderer(
             heave = 0f,
             primaryArgb = srPrimaryArgb,
             accentArgb = srAccentArgb,
+            teamId = srTeamId,
             helmetArgb = if (srHelmetArgb != 0L) srHelmetArgb else CarTextureAtlas.metaForTeam(srTeamId).helmetArgb,
             compoundArgb = srCompoundArgb,
             steerAngle = srSteerAngle,
@@ -406,6 +407,7 @@ class ApexGLRenderer(
                 heave = c.surfaceDisturbanceY * 0.6f - (c.suspCompressionF + c.suspCompressionR) * 0.25f,
                 primaryArgb = c.colorArgb,
                 accentArgb = c.accentArgb,
+                teamId = c.teamId,
                 helmetArgb = helmet,
                 compoundArgb = c.tyreCompound.colorArgb,
                 steerAngle = c.steerAngle,
@@ -606,7 +608,7 @@ class ApexGLRenderer(
     private fun drawCar3D(
         x: Float, y: Float, z: Float, heading: Float,
         pitch: Float, roll: Float, heave: Float,
-        primaryArgb: Long, accentArgb: Long, helmetArgb: Long, compoundArgb: Long,
+        primaryArgb: Long, accentArgb: Long, teamId: String, helmetArgb: Long, compoundArgb: Long,
         steerAngle: Float, wheelSpin: Float, drsOpen: Float,
         brakeHeat: Float, isBraking: Boolean, rainBlink: Boolean
     ) {
@@ -624,14 +626,29 @@ class ApexGLRenderer(
 
         for ((mat, gm) in carBatch.staticParts) {
             if (gm.vertexCount == 0) continue
+            GLES30.glUniform1i(uPbrHasTex, 0)
             GLES30.glUniform1i(uPbrIsCarbon, 0)
             GLES30.glUniform1f(uPbrEmis, 0f)
             when (mat) {
-                CarModel3D.PartMat.PAINT, CarModel3D.PartMat.SPONSOR_PANEL -> {
+                CarModel3D.PartMat.PAINT -> {
                     setColorVec3(uPbrBase, primaryArgb)
                     GLES30.glUniform1f(uPbrMetal, 0.22f)
                     GLES30.glUniform1f(uPbrRough, 0.24f)
                     GLES30.glUniform1f(uPbrCC, 1.0f)
+                }
+                CarModel3D.PartMat.SPONSOR_PANEL -> {
+                    val meta = CarTextureAtlas.metaForTeam(teamId)
+                    val liveryId = textures.liveryId(meta.teamId, primaryArgb, accentArgb, meta.number)
+                    if (liveryId != 0) {
+                        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, liveryId)
+                        GLES30.glUniform1i(uPbrHasTex, 1)
+                        GLES30.glUniform3f(uPbrBase, 1f, 1f, 1f)
+                    } else {
+                        setColorVec3(uPbrBase, accentArgb)
+                    }
+                    GLES30.glUniform1f(uPbrMetal, 0.12f)
+                    GLES30.glUniform1f(uPbrRough, 0.32f)
+                    GLES30.glUniform1f(uPbrCC, 0.72f)
                 }
                 CarModel3D.PartMat.ACCENT, CarModel3D.PartMat.NUMBER_PANEL -> {
                     setColorVec3(uPbrBase, accentArgb)

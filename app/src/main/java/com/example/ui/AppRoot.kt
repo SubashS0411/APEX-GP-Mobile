@@ -112,7 +112,9 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
     val launchUri = remember(view.context) { findActivity(view.context)?.intent?.data }
     val perfRequestedAtLaunch = remember(launchUri) { launchUri?.getQueryParameter("perf") == "1" }
     val benchRequestedAtLaunch = remember(launchUri) { launchUri?.getQueryParameter("bench") == "1" }
+    val garageRequestedAtLaunch = remember(launchUri) { launchUri?.getQueryParameter("garage") == "1" }
     var benchLaunchHandled by remember(vm, launchUri) { mutableStateOf(false) }
+    var garageLaunchHandled by remember(vm, launchUri) { mutableStateOf(false) }
 
     LaunchedEffect(vm, perfRequestedAtLaunch) {
         if (perfRequestedAtLaunch) vm.engine.setPerfOverlayVisible(true)
@@ -122,6 +124,12 @@ fun AppRoot(vm: CareerViewModel = viewModel()) {
             benchLaunchHandled = true
             if (screen != AppScreen.RACING) vm.launchQuickRace()
             vm.startThreeMinBenchmark()
+        }
+    }
+    LaunchedEffect(vm, screen, garageRequestedAtLaunch) {
+        if (garageRequestedAtLaunch && !garageLaunchHandled && screen != AppScreen.LOADING) {
+            garageLaunchHandled = true
+            vm.openShowroom()
         }
     }
 

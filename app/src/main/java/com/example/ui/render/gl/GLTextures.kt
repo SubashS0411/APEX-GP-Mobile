@@ -9,6 +9,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.opengl.GLES30
 import android.opengl.GLUtils
+import com.example.ui.render.CarTextureAtlas
 import java.util.Random
 
 /**
@@ -33,11 +34,13 @@ class GLTextures {
     var buildingId = 0; private set
 
     private val allIds = IntArray(9)
+    private val liveryIds = HashMap<String, Int>(4)
 
     val textureCount: Int
         get() {
             var count = 0
             for (id in allIds) if (id != 0) count++
+            count += liveryIds.size
             return count
         }
 
@@ -56,8 +59,29 @@ class GLTextures {
         allIds[8] = buildingId
     }
 
+    /** Upload one cached procedural livery atlas per fictional team on first use. */
+    fun liveryId(teamId: String, primaryArgb: Long, accentArgb: Long, number: Int): Int {
+        val key = "$teamId:$primaryArgb:$accentArgb:$number"
+        liveryIds[key]?.let { return it }
+        val bitmap = CarTextureAtlas.getLiveryAtlas(teamId, primaryArgb, accentArgb, number) ?: return 0
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val id = ids[0]
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        liveryIds[key] = id
+        return id
+    }
+
     fun release() {
         GLES30.glDeleteTextures(allIds.size, allIds, 0)
+        if (liveryIds.isNotEmpty()) GLES30.glDeleteTextures(liveryIds.size, liveryIds.values.toIntArray(), 0)
+        liveryIds.clear()
         for (i in allIds.indices) allIds[i] = 0
     }
 
