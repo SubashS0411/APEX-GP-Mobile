@@ -11,33 +11,33 @@ The in-app 3-minute race profiler is available in a release build through the pa
 | Metric | Before | After |
 |---|---:|---:|
 | Simulated frames | 10800 | 10800 |
-| Average game-loop CPU time / frame | 0.0452 ms | 0.4951 ms |
-| P95 game-loop CPU time | 0.1055 ms | 1.1336 ms |
-| P99 game-loop CPU time | 0.2733 ms | 3.5711 ms |
-| Worst host CPU sample | 3.0628 ms | 31.9600 ms |
+| Average game-loop CPU time / frame | 0.0452 ms | 0.0332 ms |
+| P95 game-loop CPU time | 0.1055 ms | 0.0725 ms |
+| P99 game-loop CPU time | 0.2733 ms | 0.1207 ms |
+| Worst host CPU sample | 3.0628 ms | 3.0218 ms |
 | Host CPU samples over 33 ms / 50 ms | 0 / 0 | 0 / 0 |
-| Simulation CPU time / frame | 0.0371 ms | 0.4602 ms |
-| Scenery lookup / frame | 0.0010 ms (39 checks) | 0.0021 ms (39 checks) |
-| Particle/skid scan / frame | 0.0014 ms (265 slots) | 0.0076 ms (265 slots) |
+| Simulation CPU time / frame | 0.0371 ms | 0.0250 ms |
+| Scenery lookup / frame | 0.0010 ms (39 checks) | 0.0008 ms (39 checks) |
+| Particle/skid scan / frame | 0.0014 ms (265 slots) | 0.0013 ms (265 slots) |
 | Retained heap delta after 10 restarts | 0 MB | 0 MB |
 
-The host CPU timings are not device frame timings; small differences are JVM scheduling/JIT noise. The render-pacer count is deterministic: at 120 Hz, continuous rendering requested 21,600 callbacks per 3 minutes; the 60 FPS schedule requests 10800 (50% fewer) and the 30 FPS Battery Saver schedule requests 5400 (75% fewer). This directly cuts unnecessary GL submissions on high-refresh phones.
+The host CPU timings are not device frame timings. With the emulator stopped, average game-loop CPU time fell 26% and host P95 fell 31%; the render-pacer count is deterministic: at 120 Hz, continuous rendering requested 21,600 callbacks per 3 minutes; the 60 FPS schedule requests 10,800 (50% fewer) and the 30 FPS Battery Saver schedule requests 5,400 (75% fewer). This directly cuts unnecessary GL submissions on high-refresh phones.
 
 ## Top measured game-loop stages after the change
 
 These are summed per display-frame stage samples from the headless race. OpenGL rendering is not part of this host benchmark, so the measured on-device render stages require the in-app run.
 
-1. Physics: 26.33 us/frame
-2. Race Logic: 15.79 us/frame
-3. Input: 7.27 us/frame
-4. Particles/FX: 5.80 us/frame
-5. HUD/Compose: 2.46 us/frame
+1. Race Logic: 5.81 us/frame
+2. Physics: 2.02 us/frame
+3. HUD/Compose: 0.76 us/frame
+4. Particles/FX: 0.71 us/frame
+5. Input: 0.41 us/frame
 
-Other headless race costs: simulation 0.4602 ms/frame; projector, depth sort and pass preparation 0.0199 ms/frame; scenery lookup 0.0021 ms/frame; particle/skid scan 0.0076 ms/frame.
+Other headless race costs: simulation 0.0250 ms/frame; projector, depth sort and pass preparation 0.0052 ms/frame; scenery lookup 0.0008 ms/frame; particle/skid scan 0.0013 ms/frame.
 
 ## Production emulator race benchmark
 
-Both runs used a Low quality three-lap race with auto-pilot and dynamic weather. The baseline was a signed production APK using the old continuous GL renderer. The after run was a signed production APK using the paced renderer, at 0.60 render scale (1440 × 648). The after benchmark ran once for the full 180-second game-time window and retained its final summary.
+Both runs used a Low quality three-lap race with auto-pilot and dynamic weather. The baseline was a signed production APK using the old continuous GL renderer. The after run was a signed production APK using the paced renderer, at 0.60 render scale (1440 x 648). The after benchmark ran once for the full 180-second game-time window and retained its final summary.
 
 | Metric | Before (legacy profiler) | After (presented-frame profiler) |
 |---|---:|---:|
@@ -51,7 +51,7 @@ Both runs used a Low quality three-lap race with auto-pilot and dynamic weather.
 | Triangles (profiler sample) | 101,748 | 101,002 |
 | Peak managed heap | 16 MB | 23 MB |
 
-The baseline profiler capped sampled frame intervals at 250 ms and measured the HUD state-push slice. The after profiler records uncapped renderer callback intervals and Android window layout/draw duration. Frame-time and stage values across these two builds are therefore not a strict apples-to-apples delta. The after result is the reliable acceptance measurement: this emulator run fails the 30 FPS, P95 ≤ 33 ms, and zero frames over 50 ms targets by a wide margin. The extra 9.8-second outlier is included because the final profiler no longer clips long visible stalls. The count of frames over budget is lower after, but it uses actual GL callback samples while the baseline count used the capped game-loop samples. Triangle values are individual in-run profiler samples, not run averages.
+The baseline profiler capped sampled frame intervals at 250 ms and measured the HUD state-push slice. The after profiler records uncapped renderer callback intervals and Android window layout/draw duration. Frame-time and stage values across these two builds are therefore not a strict apples-to-apples delta. The after result is the reliable acceptance measurement: this emulator run fails the 30 FPS, P95 <= 33 ms, and zero frames over 50 ms targets by a wide margin. The extra 9.8-second outlier is included because the final profiler no longer clips long visible stalls. The count of frames over budget is lower after, but it uses actual GL callback samples while the baseline count used the capped game-loop samples. Triangle values are individual in-run profiler samples, not run averages.
 
 The post-run top measured stages were:
 
@@ -61,9 +61,11 @@ The post-run top measured stages were:
 4. Ambient actors: 0.135 ms/frame
 5. Physics: 0.135 ms/frame
 
-Input measured 0.003 ms/frame, AI 0.020 ms/frame, and race logic 0.041 ms/frame. The listed stages total about 85.8 ms against 251 ms average callback time; about 165 ms/frame remains outside these stage timers, likely in thread scheduling, the EGL/compositor path, or emulator overhead. Perfetto and Android GPU Inspector on real hardware are needed to split that remainder. The renderer submit stage fell from the baseline’s measured 40.86 ms to 11.56 ms, but the HUD measurement changed scope and should not be interpreted as a regression from the baseline’s 3.22 ms HUD state-push timer.
+Input measured 0.003 ms/frame, AI 0.020 ms/frame, and race logic 0.041 ms/frame. The listed stages total about 85.8 ms against 251 ms average callback time; about 165 ms/frame remains outside these stage timers, likely in thread scheduling, the EGL/compositor path, or emulator overhead. Perfetto and Android GPU Inspector on real hardware are needed to split that remainder. The renderer submit stage fell from the baseline measured 40.86 ms to 11.56 ms, but the HUD measurement changed scope and should not be interpreted as a regression from the baseline 3.22 ms HUD state-push timer.
 
 The final draw count is close to the 150-call aim and the triangle count is below 300k. Pixel scale already reached its 0.60 floor on this profile, so dynamic resolution cannot reduce it further. Lower draw submission alone will not close the measured HUD and scheduling gaps.
+
+The final overlay sample also showed 55 geometry resources, 9 textures, 0.60 render scale and a 1440 x 648 surface. The legacy profiler reported 3 geometry resources and 0 textures because it did not count the same GL resources; those counters are not comparable.
 
 ## Implemented fixes
 
